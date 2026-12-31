@@ -45,6 +45,8 @@ export function createWebXRBackend(config) {
       const canvas = renderer.domElement, home = canvas.parentNode, next = canvas.nextSibling
       canvas.classList.add('wm-xr-canvas')
       root.before(canvas)
+      // On iPhone the camera is drawn behind the page, so nothing may cover it.
+      document.documentElement.classList.add('wm-xr-page')
       renderer.xr.enabled = true
       renderer.xr.setReferenceSpaceType('local')
       await renderer.xr.setSession(session)
@@ -57,8 +59,12 @@ export function createWebXRBackend(config) {
       session.addEventListener('end', () => {
         renderer.setAnimationLoop(null)
         renderer.xr.enabled = false
-        canvas.classList.remove('wm-xr-canvas')
-        home.insertBefore(canvas, next)
+        document.documentElement.classList.remove('wm-xr-page')
+        // Wait: Variant Launch moves the canvas back itself first.
+        setTimeout(() => {
+          canvas.classList.remove('wm-xr-canvas')
+          home.insertBefore(canvas, next)
+        })
         session = null
         if (!stopping) onEnd()
       }, { once: true })

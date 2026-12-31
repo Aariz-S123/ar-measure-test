@@ -4,6 +4,7 @@
 .wm [hidden] { display: none !important }
 .wm.wm-xr { background: transparent }
 .wm.wm-xr canvas { visibility: hidden }
+.wm-xr-page, .wm-xr-page body { background: transparent !important }
 .wm-xr-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
 .wm canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
 .wm button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation }
