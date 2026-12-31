@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- This product includes the XR Engine software developed by Niantic Spatial, Inc.
+     Copyright © 2026 Niantic Spatial, Inc. All rights reserved. Provided without warranties.
+     License: https://github.com/8thwall/engine/blob/main/LICENSE
+     Used only on phones without built-in AR. iPhones use ARKit through Variant Launch. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script src="./key.js"></script>
+  <script>
+    if (VARIANT_KEY) {
+      window.vlaunchStatus = new Promise((resolve) => {
+        window.addEventListener('vlaunch-initialized', (e) => resolve(e.detail), { once: true })
+      })
+      document.write('<script src="https://launchar.app/sdk/v1?key=' + encodeURIComponent(VARIANT_KEY) + '"><\/script>')
+    }
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#111113">
+  <title>AR measure test</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./measure/measure.css">
+  <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none } #setup { position: fixed; inset: 0; display: grid; place-items: center; padding: 32px; color: #fff; font: 18px/1.5 -apple-system, system-ui, sans-serif; text-align: center }</style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import { mountMeasure } from './measure/index.js'
+    import { isIOS } from './measure/ar/index.js'
+    if (isIOS() && !VARIANT_KEY) {
+      document.body.innerHTML = '<p id="setup">This test page is not connected to Variant Launch yet.</p>'
+    } else {
+      // Directly under body: Variant Launch hides everything else while AR is running.
+      window.measure = mountMeasure(document.body)
+    }
+  </script>
+</body>
+</html>
