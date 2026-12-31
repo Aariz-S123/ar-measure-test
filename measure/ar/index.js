@@ -7,7 +7,7 @@
 //       ctx = { root, feedCanvas, renderer, scene, onFrame, onReset, onEnd, onError }
 //   backend.stop()
 //
-// Every frame it calls ctx.onFrame({ time, status, position, quaternion, projection, findHit, resolveAnchor? }):
+// Every frame it calls ctx.onFrame({ time, status, position, quaternion, projection, findHit, createAnchor?, resolveAnchor? }):
 //   status      'initializing' | 'limited' | 'normal'
 //   position    [x,y,z] metres, +Y up     quaternion [x,y,z,w]     projection 16 numbers, column major
 //   findHit(extend) -> { position, normal, distance, createAnchor?(position) } at the screen centre, or null

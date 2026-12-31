@@ -69,7 +69,7 @@ export function createWebXRBackend(config) {
         if (!stopping) onEnd()
       }, { once: true })
 
-      let found = false
+      let found = false, firstPose = 0
       const wanted = [] // anchors can only be made while a frame is active
       const createAnchor = ([x, y, z]) => new Promise((resolve, reject) => wanted.push({ x, y, z, resolve, reject }))
       renderer.setAnimationLoop((time, xrFrame) => {
@@ -80,6 +80,7 @@ export function createWebXRBackend(config) {
           else reject(new Error('Anchors are not supported'))
         }
         const { position: p, orientation: q } = pose.transform
+        firstPose ||= time
         let hit = null
         const result = xrFrame.getHitTestResults(source)[0]
         const hitPose = result?.getPose(space)
@@ -99,11 +100,13 @@ export function createWebXRBackend(config) {
         }
         onFrame({
           time: performance.now(),
-          status: pose.emulatedPosition ? 'limited' : found ? 'normal' : 'initializing',
+          // Tracking works without a surface too, for example when aiming at a screen.
+          status: pose.emulatedPosition ? 'limited' : found || time - firstPose > 3000 ? 'normal' : 'initializing',
           position: [p.x, p.y, p.z],
           quaternion: [q.x, q.y, q.z, q.w],
           projection: pose.views[0].projectionMatrix,
           findHit: () => hit,
+          createAnchor,
           // Follows an anchor as ARCore/ARKit refines its map.
           resolveAnchor: (anchor) => {
             const a = xrFrame.trackedAnchors?.has(anchor) && xrFrame.getPose(anchor.anchorSpace, space)

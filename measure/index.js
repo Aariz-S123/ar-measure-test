@@ -7,6 +7,7 @@ import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
 import { steadyPoint } from './core/planes.js'
+import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
 import { icons } from './view/icons.js'
@@ -21,6 +22,7 @@ const TEMPLATE = `
       <button class="wm-chip" data-do="clear" disabled>Clear</button>
     </div>
     <p class="wm-hint" role="status" hidden></p>
+    <button class="wm-chip wm-smooth" data-do="smooth" aria-pressed="false">Screen or glass</button>
     <div class="wm-controls">
       <button class="wm-round" data-do="undo" aria-label="Undo" disabled>${icons.undo}</button>
       <button class="wm-add" data-do="add" aria-label="Add point" disabled>${icons.plus}</button>
@@ -76,6 +78,7 @@ export function mountMeasure(host, options = {}) {
   let backend = null, running = false, destroyed = false
   let current = null // reticle hit: { position, normal, distance, createAnchor?, snapped? }
   let samples = [], status = 'initializing', lastHitTime = 0
+  let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
   let reference = null, askedScale = false // the known object being marked to set the scale
   let capture = null, stopLevel = null, toastUntil = 0, imageUrl = ''
 
@@ -107,6 +110,9 @@ export function mountMeasure(host, options = {}) {
     }
 
     const view = view3d.makeView(camera, root.clientWidth, root.clientHeight)
+    sight = status === 'normal'
+      ? { origin: [...frame.position], direction: new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray() } : null
+    pin = frame.createAnchor
     updateHit(frame, view)
 
     const shot = capture
@@ -118,7 +124,7 @@ export function mountMeasure(host, options = {}) {
   }
 
   function updateHit(frame, view) {
-    const found = frame.status === 'normal' ? frame.findHit(!!store.pending) : null
+    const found = frame.status === 'normal' && !look && !smooth ? frame.findHit(!!store.pending) : null
     if (!found) {
       // Ride out a few empty frames instead of flickering.
       if (frame.status !== 'normal' || frame.time - lastHitTime > 200) { current = null; samples = [] }
@@ -153,12 +159,16 @@ export function mountMeasure(host, options = {}) {
   }
 
   function updateHints(time) {
-    button('add').disabled = !current
+    const noSurface = !current && time - lastHitTime > 600
+    const far = look && sight && angleBetween(look, sight) >= MIN_ANGLE
+    button('add').disabled = look ? !far : !(current || (sight && (smooth || noSurface)))
     const hint = $('.wm-hint')
     if (time < toastUntil) return
     const text = status === 'initializing' ? backend.scanHint
       : status === 'limited' ? 'Tracking is weak. Slow down and aim at a detailed area'
-        : !current && time - lastHitTime > 600 ? 'Aim at a textured surface and move slowly'
+        : look ? (far ? 'Aim at the same spot again and tap +' : 'Step sideways, still facing the same spot')
+        : smooth ? 'Aim at an exact spot, like a corner, and tap +'
+        : noSurface ? 'No surface found. Move slowly, or aim at a corner and tap +'
           : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`) : ''
     if (hint.textContent !== text) hint.textContent = text
     hint.hidden = !text
@@ -172,13 +182,26 @@ export function mountMeasure(host, options = {}) {
 
   function refresh() {
     button('clear').disabled = store.isEmpty
-    button('undo').disabled = store.isEmpty
+    button('undo').disabled = store.isEmpty && !look
   }
 
   // ---------- actions ----------
   function addPoint() {
-    if (!current) return
+    if (look || !current) {
+      if (!sight) return
+      if (!look) { look = sight; navigator.vibrate?.(10); refresh(); return }
+      const found = crossSights(look, sight)
+      look = null
+      refresh()
+      if (!found) { toast('Those looks did not meet at one spot. Try that point again', 4000); return }
+      placePoint({ ...found, createAnchor: pin })
+      return
+    }
     const hit = current.snapped ? current : steadyPoint(samples, performance.now()) || current
+    placePoint(hit)
+  }
+
+  function placePoint(hit) {
     const point = { position: [...hit.position], normal: [...hit.normal], anchor: hit.anchor, distance: hit.distance }
     const result = store.place(point)
     if (result.type === 'ignored') return
@@ -372,6 +395,7 @@ export function mountMeasure(host, options = {}) {
       store.resetWorld(!backend.needsScale)
       current = null
       reference = null
+      look = null
       askedScale = false
       samples = []
       status = 'initializing'
@@ -382,6 +406,7 @@ export function mountMeasure(host, options = {}) {
           if (!store.isEmpty) toast('Tracking restarted. Measurements are saved in History', 4000)
           store.resetWorld(!backend.needsScale)
           reference = null
+          look = null
           askedScale = false
           current = null
           samples = []
@@ -403,8 +428,15 @@ export function mountMeasure(host, options = {}) {
   const actions = {
     start,
     add: addPoint,
-    undo: () => store.undo(),
-    clear: () => store.clear(),
+    undo: () => { if (look) { look = null; refresh() } else store.undo() },
+    clear: () => { look = null; store.clear() },
+    smooth: () => {
+      smooth = !smooth
+      look = null
+      current = null
+      button('smooth').setAttribute('aria-pressed', smooth)
+      refresh()
+    },
     capture: takePicture,
     history: openHistory,
     'close-sheet': closeSheet,

@@ -19,6 +19,8 @@
 .wm .wm-chip:disabled { color: rgba(255, 255, 255, .4) }
 .wm-hint { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 78px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(320px, 84%); padding: 9px 16px !important; border-radius: 18px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); text-align: center; font-size: 15px }
 
+.wm .wm-smooth { position: absolute; bottom: calc(var(--bottom) + 182px); left: 50%; transform: translateX(-50%); height: 40px; font-size: 15px }
+.wm .wm-smooth[aria-pressed=true] { background: #fff; color: #1c1c1e }
 .wm-controls { position: absolute; bottom: calc(var(--bottom) + 88px); left: 50%; transform: translateX(-50%); width: min(100% - 56px, 380px); display: flex; align-items: center; justify-content: space-between }
 .wm .wm-round { width: 54px; height: 54px; border-radius: 50%; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); display: grid; place-items: center }
 .wm .wm-round:disabled { color: rgba(255, 255, 255, .35) }
