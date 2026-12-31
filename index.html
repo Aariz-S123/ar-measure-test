@@ -8,11 +8,13 @@
   <meta charset="utf-8">
   <script src="./key.js"></script>
   <script>
-    if (VARIANT_KEY) {
+    // Accepts the key alone or Variant's whole script line.
+    const sdkKey = (VARIANT_KEY.match(/[?&]key=([^&"]+)/)?.[1] || VARIANT_KEY).trim()
+    if (sdkKey) {
       window.vlaunchStatus = new Promise((resolve) => {
         window.addEventListener('vlaunch-initialized', (e) => resolve(e.detail), { once: true })
       })
-      document.write('<script src="https://launchar.app/sdk/v1?key=' + encodeURIComponent(VARIANT_KEY) + '"><\/script>')
+      document.write('<script src="https://launchar.app/sdk/v1?key=' + encodeURIComponent(sdkKey) + '"><\/script>')
     }
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -33,7 +35,7 @@
   <script type="module">
     import { mountMeasure } from './measure/index.js'
     import { isIOS } from './measure/ar/index.js'
-    if (isIOS() && !VARIANT_KEY) {
+    if (isIOS() && !sdkKey) {
       document.body.innerHTML = '<p id="setup">This test page is not connected to Variant Launch yet.</p>'
     } else {
       // Directly under body: Variant Launch hides everything else while AR is running.
