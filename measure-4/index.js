@@ -155,13 +155,13 @@ export function mountMeasure(host, options = {}) {
     if (waiting && !store.pending && current && canStand(current, frame.position, store.scale)) {
       if (++seen > 6) placeAt(current, true)
     } else seen = 0
-    studio.update(frame.light, Math.min(0.1, (frame.time - lastFrame) / 1000))
+    const beside = inspecting(), outside = beside && inspector.aside.around === 'harbour'
+    studio.update(outside ? null : frame.light, Math.min(0.1, (frame.time - lastFrame) / 1000))
     lastFrame = frame.time
 
     const shot = capture
     capture = null
-    const beside = inspecting()
-    view3d.update({ store, hit: current, view, showReticle: !shot && (!beside || moving), quiet: !!placed && comparing() && chosen !== 'off' && !moving, comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground, aside: inspector.aside, gain: studio.gain, dim: status === 'limited' ? 0.55 : 1 } })
+    view3d.update({ store, hit: current, view, showReticle: !shot && (!beside || moving), quiet: !!placed && comparing() && chosen !== 'off' && !moving, comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground, aside: inspector.aside, gain: studio.gain, dim: status === 'limited' ? 0.55 : 1, placing: moving } })
     // Real size was asked for while the ship was still downloading.
     if (comparing() && real.has(chosen) && view3d.comparison.ship && !placed?.quay && !moving) startShip()
     studio.use(view3d.comparison.look)
@@ -319,7 +319,7 @@ export function mountMeasure(host, options = {}) {
       },
       report: () => {
         const c = view3d.comparison
-        return shipReport({ item: { ...chosen, stretch: chosen.value / c.ship.length }, quay: c.quay, position: c.drawn.place.toArray(), eye: camera.position.toArray(), scale: store.scale, projection, drawn: c.drawn, model: c.ship, backend: backend.name, tracking: status, build: config.build, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles })
+        return shipReport({ around: inspector.aside.around, item: { ...chosen, stretch: chosen.value / c.ship.length }, quay: c.quay, position: c.drawn.place.toArray(), eye: camera.position.toArray(), scale: store.scale, projection, drawn: c.drawn, model: c.ship, backend: backend.name, tracking: status, build: config.build, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles })
       },
     })
     openSheet(html)
@@ -404,8 +404,8 @@ export function mountMeasure(host, options = {}) {
   function warnFirst(item) {
     const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`, ship = view3d.comparison.ship
     openSheet(`<h2>${escape(item.name)} is ${size}</h2>
-      ${ship ? `<p>It will stand ${formatBig(RANGES.quay, store.units)} in front of you, as if you were on a quay, with your floor as the water. It covers walls and furniture, because the phone cannot see what is nearer.</p>
-      <p>You will see a few cabins at a time. Turn slowly to look along it. Watch where you walk.</p>`
+      ${ship ? `<p>It will stand ${formatBig(RANGES.quay, store.units)} in front of you across the water, as if you were on a quay. The harbour covers your walls and furniture, so <b>stay where you are</b>. Only the floor by your feet stays visible.</p>
+      <p>You will see a few cabins at a time. Turn slowly to look along it. Your room shows through again if you walk away.</p>`
     : `<p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
         You will see one part at a time, so look up and swing your phone to see the rest.</p>
       <p>A big open space works best. Watch where you walk.</p>`}

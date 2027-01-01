@@ -4,7 +4,8 @@ import { Box3, BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegment
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { boxSize, scaleFor } from '../core/catalogue.js'
 import { distanceTo, ease, fitRatio, fitWhole, isBig, needsWarning, standBehind, Steady } from '../core/compare.js'
-import { fromShip } from '../core/quay.js'
+import { fromShip, quayEdge } from '../core/quay.js'
+import { Harbour } from './harbour.js'
 import { Pill, PILL_HEIGHT } from './pill.js'
 import { isShip, ShipParts } from './ship.js'
 
@@ -28,6 +29,7 @@ export class ComparisonView {
     this.steady = new Steady()
     this.slip = { x: 0, y: 0 } // how far the label is pushed to stay on screen
     parent.add(this.holder, this.label.sprite)
+    this.harbour = new Harbour(parent)
     this.hide()
   }
 
@@ -78,7 +80,8 @@ export class ComparisonView {
   // segment: the measured line. placed: a spot chosen by the user, which wins over the line.
   // real: show a big object at real size instead of as a scale model.
   // aside: what to show beside a ship at real size, gain: room brightness, dim: below 1 while tracking is weak
-  update({ item, real, segment, placed, store, view, ground, aside = {}, gain = 1, dim = 1 }) {
+  // placing: a new floor spot is being chosen, so the real floor must be in full view
+  update({ item, real, segment, placed, store, view, ground, aside = {}, gain = 1, dim = 1, placing = false }) {
     const home = placed || segment
     if (!item || !home) { this.loading = this.failed = false; this.hide(); return }
     const model = this.load(item), ready = !!model.object
@@ -173,8 +176,12 @@ export class ComparisonView {
     this.drawn = { k, place, yaw, unit }
     if (model.ship) {
       const [x, y, z] = fromShip(eye, { origin: position, face: yaw }).map((v) => v / unit)
-      model.ship.update({ ...aside, real: !!quay, turned: !!quay?.turned, stretch: stretch[0], eye: [x, y, z], pixels: view.pixels, zoom: 1 / view.tan[1], metres: scale / k, air: gain, dim: quay ? dim : 1 })
+      const around = !!quay && aside.around !== 'room' && !placing
+      const world = quay && fromShip(eye, { origin: position, face: quay.face }, scale)
+      this.harbour.update({ on: around, quay, eye: world, edge: quay && quayEdge(quay), tall: full[1] * 0.68, view, pixel: (2 * view.tan[1]) / view.pixels, dim })
+      model.ship.update({ ...aside, harbour: around ? { edge: quayEdge(quay) } : null, real: !!quay, turned: !!quay?.turned, stretch: stretch[0], eye: [x, y, z], pixels: view.pixels, zoom: 1 / view.tan[1], metres: scale / k, air: gain, dim: quay ? dim : 1 })
     }
+    else this.harbour.off()
     const text = this.ratio < 1 ? `${item.name} · 1:${+(1 / this.ratio).toPrecision(3)}` : big ? `${item.name} · real size` : item.name
     if (quay) this.label.sprite.visible = false // a fixed line of text says it instead
     else this.updateLabel(text, new Vector3(place.x, place.y + (full[1] * unit), place.z), view)
@@ -209,6 +216,7 @@ export class ComparisonView {
 
   hide() {
     this.holder.visible = this.label.sprite.visible = false
+    this.harbour.off()
     this.key = this.shown = this.hint = ''
     this.ratio = 1
     this.pose = this.ship = this.quay = null
@@ -228,6 +236,7 @@ export class ComparisonView {
     for (const entry of this.models.values()) this.free(entry)
     this.free({ object: this.box })
     this.label.dispose()
+    this.harbour.dispose()
     this.parent.remove(this.holder, this.label.sprite)
   }
 }

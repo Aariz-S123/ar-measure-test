@@ -22,7 +22,7 @@
   <meta name="theme-color" content="#111113">
   <title>AR measure test</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./measure-3/measure.css">
+  <link rel="stylesheet" href="./measure-4/measure.css">
   <style>html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none } #setup { position: fixed; inset: 0; display: grid; place-items: center; padding: 32px; color: #fff; font: 18px/1.5 -apple-system, system-ui, sans-serif; text-align: center }</style>
   <script type="importmap">
     { "imports": {
@@ -33,15 +33,15 @@
 </head>
 <body>
   <script type="module">
-    import { mountMeasure } from './measure-3/index.js'
-    import { isIOS } from './measure-3/ar/index.js'
+    import { mountMeasure } from './measure-4/index.js'
+    import { isIOS } from './measure-4/ar/index.js'
     if (isIOS() && !sdkKey) {
       document.body.innerHTML = '<p id="setup">This test page is not connected to Variant Launch yet.</p>'
     } else {
       // Directly under body: Variant Launch hides everything else while AR is running.
       const catalogue = await (await fetch('./comparisons/catalogue-2.json')).json()
       const previewModels = { 'cruise-ship.glb': 'cruise-ship-2.glb' }
-      window.measure = mountMeasure(document.body, { catalogue, previewModels, build: 'ac56e74' })
+      window.measure = mountMeasure(document.body, { catalogue, previewModels, build: '8dcb2f7' })
       document.querySelector('.wm-start h1').textContent = 'Measure'
     }
   </script>

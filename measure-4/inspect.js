@@ -20,6 +20,7 @@ export const INSPECT = `
 
 const SHOW = { person: 'Person', marks: 'Metre marks', far: 'Distances', none: 'None' }
 const NAMES = { close: 'Close', quay: 'Quay', harbour: 'Across harbour' }
+const AROUND = { harbour: 'Harbour', room: 'Your room' }
 const KEEP = 15000 // ms of positions kept in memory for the test report
 
 export class Inspector {
@@ -27,7 +28,7 @@ export class Inspector {
     this.box = root.querySelector('.wm-ship')
     this.root = root
     this.config = config
-    this.aside = { show: 'person', water: false }
+    this.aside = { show: 'person', water: false, around: 'harbour' }
     this.trail = []
     this.next = 0
   }
@@ -73,9 +74,10 @@ export class Inspector {
     const range = Object.keys(RANGES).find((id) => RANGES[id] === quay.range)
     return {
       html: `<h2>Beside the ship</h2>
+        <h3>Around you</h3>${pick('around', AROUND, this.aside.around)}
         <h3>Show for scale</h3>${pick('show', SHOW, this.aside.show)}
         <h3>How far away</h3>${pick('range', Object.fromEntries(Object.entries(NAMES).map(([id, n]) => [id, `${n}<br>${formatBig(RANGES[id], units)}`])), range)}
-        <button class="wm-quiet" data-pick="water" aria-pressed="${this.aside.water}">${this.aside.water ? 'Hide the water' : 'Show some water'}</button>
+        ${this.aside.around === 'room' ? `<button class="wm-quiet" data-pick="water" aria-pressed="${this.aside.water}">${this.aside.water ? 'Hide the water' : 'Show some water'}</button>` : ''}
         <button class="wm-quiet" data-pick="turn">Turn the ship round</button>
         <button class="wm-quiet" data-pick="report">Test report</button>
         <pre class="wm-report" hidden></pre>`,
@@ -91,6 +93,7 @@ export class Inspector {
               return
             }
             if (what === 'show') this.aside.show = id
+            if (what === 'around') this.aside.around = id
             if (what === 'water') this.aside.water = !this.aside.water
             go.change(what, RANGES[id])
           }
@@ -101,13 +104,13 @@ export class Inspector {
 }
 
 // Plain numbers to check that the ship is where and as big as it should be.
-export function shipReport({ item, quay, position, eye, scale, projection, drawn, model, backend, tracking, build, calls, triangles }) {
+export function shipReport({ item, around, quay, position, eye, scale, projection, drawn, model, backend, tracking, build, calls, triangles }) {
   const ship = { ...quay, origin: position }, [x, y, z] = fromShip(eye, ship, scale), round = (v, n = 2) => +v.toFixed(n)
   const unit = drawn.unit * scale, ends = [-0.5, 0.5].map((s) => Math.hypot(s * ship.length - x, y, z)), { near, far } = depthRange(projection)
   return {
     build, tracking: `${backend}, ${tracking}`, id: item.id, mode: '1:1',
     lengthMetres: round(model.length * unit * item.stretch, 3), beamMetres: round(model.beam * unit * item.stretch, 3),
-    phoneAboveWater: round(y), floor: quay.guessed ? 'guessed' : 'found', sideAt: round(z - ship.beam / 2), stationFromBow: round(stationOf(eye, ship, scale) * ship.length),
+    phoneAboveWater: round(y), floor: quay.guessed ? 'guessed' : 'found', around, sideAt: round(z - ship.beam / 2), stationFromBow: round(stationOf(eye, ship, scale) * ship.length),
     endsAt: ends.map((v) => round(v)), turnBetweenEnds: round((sweep(eye, ship, scale) * 180) / Math.PI, 1),
     drawnAt: { nearer: round(1 / drawn.k, 3), near: round(near, 3), far: Number.isFinite(far) ? round(far, 1) : 'none', furthestDrawn: round((Math.max(...ends) * drawn.k) / scale) },
     ...model.report(ends), drawCalls: calls, triangles,

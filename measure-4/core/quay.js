@@ -61,6 +61,16 @@ export function gazeStation(eye, forward, ship, scale = 1) {
   return t > 0 && at >= 0 && at <= 1 ? at : null
 }
 
+// Where the drawn quay ends and the water begins, in metres out from the middle of the ship.
+export const QUAY_AHEAD = 3
+export const quayEdge = ({ range, beam }) => range + beam / 2 - QUAY_AHEAD
+
+// How solid the drawn harbour is: whole at the chosen spot, faint once the viewer has walked 2 m from it.
+export function harbourStrength(eye, { range, beam }) {
+  const t = Math.max(0, Math.min(1, (Math.hypot(eye[0], eye[2] - range - beam / 2) - 1.2) / 0.8))
+  return 1 - 0.75 * t * t * (3 - 2 * t)
+}
+
 // How far the head turns from one end of the ship to the other, in radians.
 export function sweep(eye, ship, scale = 1) {
   const [x, , z] = fromShip(eye, ship, scale), half = ship.length / 2
