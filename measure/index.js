@@ -2,8 +2,7 @@
 //   import { mountMeasure } from './measure/index.js'
 //   const measure = mountMeasure(element, { units: 'metric', onMeasure: ({ meters }) => {} })
 //   measure.destroy()
-import { DirectionalLight, NeutralToneMapping, PerspectiveCamera, PMREMGenerator, Scene, Vector3, WebGLRenderer } from 'three'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { NeutralToneMapping, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
@@ -14,6 +13,7 @@ import { buildIndex, search } from './core/search.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
+import { Studio } from './view/studio.js'
 import { icons } from './view/icons.js'
 import { requestMotionPermission, startLevel } from './level.js'
 
@@ -87,13 +87,8 @@ export function mountMeasure(host, options = {}) {
   scene.add(camera)
   // Light for the 3D objects: a neutral room to reflect, and one soft lamp from above. Nothing else is lit.
   renderer.toneMapping = NeutralToneMapping
-  const studio = new PMREMGenerator(renderer), room = studio.fromScene(new RoomEnvironment(), 0.03)
-  studio.dispose()
-  scene.environment = room.texture
-  const lamp = new DirectionalLight('#fff6ea', 1)
-  lamp.position.set(-3, 8, 5)
-  scene.add(lamp)
-  let glow = 1 // how bright the real room is, where 1 is normal
+  const studio = new Studio(renderer, scene)
+  if (Object.keys(config.previewModels).length) studio.prepare('soft') // now, not in the middle of an AR frame
   const view3d = new MeasureScene(scene, config)
 
   const store = new MeasureStore({
@@ -102,7 +97,7 @@ export function mountMeasure(host, options = {}) {
 
   let backend = null, running = false, destroyed = false
   let current = null // reticle hit: { position, normal, distance, createAnchor?, snapped? }
-  let samples = [], status = 'initializing', lastHitTime = 0
+  let samples = [], status = 'initializing', lastHitTime = 0, lastFrame = 0
   let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
   let chosen = null // the comparison item; null until the first measurement, 'off' when hidden
   let placed = null // a spot chosen for the comparison: { id, position, normal, anchor?, auto, after }
@@ -147,16 +142,16 @@ export function mountMeasure(host, options = {}) {
     pin = frame.createAnchor
     updateHit(frame, view)
     pick = frame.pickAt
-    if (waiting && current && canStand(current, frame.position, store.scale)) {
+    if (waiting && !store.pending && current && canStand(current, frame.position, store.scale)) {
       if (++seen > 6) placeAt(current, true)
     } else seen = 0
-    glow += ((frame.light ? Math.max(0.35, Math.min(1.5, frame.light ** 0.7)) : 1) - glow) * 0.05
-    scene.environmentIntensity = 0.6 * glow
-    lamp.intensity = 1.3 * glow
+    studio.update(frame.light, Math.min(0.1, (frame.time - lastFrame) / 1000))
+    lastFrame = frame.time
 
     const shot = capture
     capture = null
     view3d.update({ store, hit: current, view, showReticle: !shot, quiet: !!placed && comparing() && chosen !== 'off', comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground } })
+    studio.use(view3d.comparison.look)
     showResize()
     renderer.render(scene, camera)
     if (shot) shot()
@@ -253,7 +248,11 @@ export function mountMeasure(host, options = {}) {
   }
 
   function resizeObject() {
-    if (real.delete(chosen)) return
+    if (real.delete(chosen)) {
+      // Back to a whole view: if its spot is now out of sight or out of reach, stand it where the phone points.
+      if (!view3d.comparison.homeInView) { waiting = chosen; seen = 0; refresh() }
+      return
+    }
     if (needsWarning(chosen, ground.indoors)) warnFirst(chosen)
     else real.add(chosen)
   }
@@ -269,6 +268,7 @@ export function mountMeasure(host, options = {}) {
   function stepComparison(by) {
     const at = items.indexOf(chosen)
     chosen = items[at < 0 ? (by > 0 ? 0 : items.length - 1) : (at + by + items.length) % items.length]
+    if (waiting) waiting = chosen
     refreshComparison()
   }
 
@@ -323,7 +323,7 @@ export function mountMeasure(host, options = {}) {
     smooth = false
     button('smooth').setAttribute('aria-pressed', false)
     closeSheet()
-    if (!placed && !store.segments.length) { waiting = item; seen = 0 }
+    if (waiting || (!placed && !store.segments.length)) { waiting = item; seen = 0 }
     refresh()
   }
 
@@ -388,6 +388,7 @@ export function mountMeasure(host, options = {}) {
     const point = { position: [...hit.position], normal: [...hit.normal], anchor: hit.anchor, distance: hit.distance }
     const result = store.place(point)
     if (result.type === 'ignored') return
+    if (result.type === 'end') waiting = null // it stands behind this line instead
     if (!point.anchor) hit.createAnchor?.(point.position)?.then((a) => { point.anchor = a }, () => {})
     navigator.vibrate?.(10)
     if (result.type === 'end' && reference) {
@@ -636,7 +637,7 @@ export function mountMeasure(host, options = {}) {
     'compare-list': openObjects,
     resize: resizeObject,
     'compare-all': openObjects,
-    'compare-off': () => { chosen = 'off'; closeSheet(); refreshComparison() },
+    'compare-off': () => { chosen = 'off'; waiting = null; closeSheet(); refreshComparison() },
     capture: takePicture,
     history: openHistory,
     'close-sheet': closeSheet,
@@ -682,7 +683,7 @@ export function mountMeasure(host, options = {}) {
       screen?.removeEventListener('resize', fitKeyboard)
       URL.revokeObjectURL(imageUrl)
       view3d.dispose()
-      room.dispose()
+      studio.dispose()
       renderer.dispose()
       root.remove()
     },

@@ -118,7 +118,7 @@ export class MeasureScene {
     this.segments = new Map()
     this.dots = []
     this.live = null
-    this.comparison = new ComparisonView(this.group, config.comparisonFiles)
+    this.comparison = new ComparisonView(this.group, config.comparisonFiles, config.previewModels)
     this.dim = 1
     this.dotGeometry = new SphereGeometry(1, 20, 14)
     this.dotMaterial = new MeshBasicMaterial(overlay())

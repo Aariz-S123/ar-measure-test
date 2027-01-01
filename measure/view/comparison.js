@@ -3,17 +3,19 @@
 import { Box3, BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { boxSize, scaleFor } from '../core/catalogue.js'
-import { distanceTo, ease, fitRatio, isBig, needsWarning, standBehind, Steady } from '../core/compare.js'
+import { distanceTo, ease, fitRatio, fitWhole, isBig, needsWarning, standAlong, standBehind, Steady } from '../core/compare.js'
 import { Pill, PILL_HEIGHT } from './pill.js'
 
 const DRAW_RANGE = 45 // the 3D view stops at 100 m
 const HINT_TIME = 7000
 const MOVE_TIME = 300 // ms to glide to a new spot
 const KEEP = 3 // models held in memory
+const TURN = 0.5 // how far long 'soft' models are turned from side-on, about 29 degrees
 
 export class ComparisonView {
-  constructor(parent, files) {
+  constructor(parent, files, previews = {}) {
     this.parent = parent
+    this.previews = previews
     this.files = files
     this.loader = new GLTFLoader()
     this.models = new Map() // file -> { object, size }, oldest use first
@@ -29,7 +31,7 @@ export class ComparisonView {
 
   load(item) {
     if (!item.model) return { object: null }
-    const file = item.model.file
+    const file = this.previews[item.model.file] || item.model.file
     const entry = this.models.get(file) || this.fetch(file)
     this.models.delete(file)
     this.models.set(file, entry)
@@ -48,12 +50,17 @@ export class ComparisonView {
       const body = scene.getObjectByName('model')
       entry.size = new Box3().setFromObject(body).getSize(new Vector3()).toArray()
       entry.size[2] = body.userData.width ?? entry.size[2] // without mirrors
+      entry.look = body.userData.look
       scene.traverse((m) => {
         if (!m.isMesh) return
         m.frustumCulled = false
         const shadow = m.name === 'shadow'
-        m.renderOrder = shadow ? 2 : 1
-        m.material.toneMapped = m.material.depthWrite = !shadow
+        const clear = m.material.transparent && !shadow // balcony glass
+        m.renderOrder = clear ? 3 : shadow ? 2 : 1
+        m.material.toneMapped = !shadow
+        m.material.depthWrite = !shadow && !clear
+        if (shadow) entry.shadow = m.material
+        else for (const map of [m.material.map, m.material.normalMap, m.material.roughnessMap]) if (map) map.anisotropy = 4
       })
       entry.object = scene
       if (this.disposed || entry.dropped) this.free(entry)
@@ -74,7 +81,10 @@ export class ComparisonView {
     this.loading = !!item.model && !ready
     this.failed = !!model.failed
     // A box of the real size stands in until the model is here.
-    const stretch = ready ? scaleFor(item, model.size) : boxSize(item)
+    const soft = ready && model.look === 'soft'
+    this.look = model.look
+    // 'soft' models are never stretched: only one scale for all three sides.
+    const stretch = ready ? scaleFor(item, model.size, soft ? 1 : undefined) : boxSize(item)
     const full = ready ? model.size.map((v, i) => v * stretch[i]) : stretch // metres
     const now = performance.now(), scale = store.scale, eye = view.position.toArray()
     const start = placed ? placed.position : segment.a.position
@@ -87,9 +97,14 @@ export class ComparisonView {
       const raised = !!placed && height < 0.9 // a table, not the floor
       const shrink = !real && (needsWarning(item, ground.indoors) || (raised && Math.max(...full) > 1))
       if (!shrink) this.ratio = 1
-      else if (!before || !(this.ratio < 1) || !this.wasReady) this.ratio = fitRatio(full, away, view.tan)
+      else if (!before || !(this.ratio < 1) || !this.wasReady) this.ratio = soft ? fitWhole(full, away, view.tan, TURN) : fitRatio(full, away, view.tan)
       this.size = full.map((v) => (v * this.ratio) / scale)
-      const spot = standBehind({ a: start, b: placed ? null : segment.b.position, eye, size: this.size, scale })
+      const end = placed ? start : segment.b.position, long = soft && this.size[0] > 4 * this.size[2]
+      const spot = long && this.ratio === 1 ? standAlong({ at: start.map((v, i) => (v + end[i]) / 2), eye, size: this.size, scale, turn: TURN })
+        : standBehind({ a: start, b: placed ? null : end, eye, size: this.size, scale })
+      // Turned behind a line, its near end must not reach over the line.
+      if (long && this.ratio < 1 && !placed) spot.position = spot.position.map((v, i) => v + spot.back[i] * this.size[0] / 2 * Math.sin(TURN))
+      if (soft && model.shadow) model.shadow.opacity = this.ratio < 1 ? 1 : 0.5
       // Kept relative to the anchored point, so it follows when AR tracking corrects the point.
       this.offset = spot.position.map((v, i) => v - start[i])
       this.back = spot.back
@@ -100,7 +115,7 @@ export class ComparisonView {
         this.offset = this.back.map((v) => v * Math.max(0, need - level))
       }
       // A scale model is turned a little, to show its front as well as its side.
-      const yaw = Math.atan2(-this.back[0], -this.back[2]) - (this.ratio < 1 && placed ? 0.45 : 0)
+      const yaw = Math.atan2(-this.back[0], -this.back[2]) - (this.ratio === 1 ? 0 : long ? TURN : placed ? 0.45 : 0)
       this.key = key
       this.shown = shown
       this.wasReady = ready
@@ -114,7 +129,8 @@ export class ComparisonView {
       object.scale.fromArray(stretch)
       this.holder.add(object)
     }
-    const size = this.size
+    const size = this.size, seen = view.project(new Vector3().fromArray(start)), gap = Math.hypot(...start.map((v, i) => v - eye[i])) * scale
+    this.homeInView = !!seen && seen.x > 0 && seen.x < view.width && seen.y > 0 && seen.y < view.height && gap > 0.4 && gap < 4
     // Stand on the chosen surface. Behind a line, a scale model shares the line's surface and a
     // full-size object uses the lowest ground found so far.
     const lowest = placed ? start[1] : Math.min(start[1], segment.b.position[1])
@@ -180,7 +196,11 @@ export class ComparisonView {
   }
 
   free({ object }) {
-    object?.traverse((m) => { m.geometry?.dispose(); m.material?.map?.dispose(); m.material?.dispose() })
+    object?.traverse((m) => {
+      m.geometry?.dispose()
+      for (const map of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) m.material?.[map]?.dispose()
+      m.material?.dispose()
+    })
   }
 
   dispose() {

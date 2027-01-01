@@ -109,6 +109,29 @@ export function fitRatio(size, distance, tan) {
   return 1 / ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * ten >= n - 1e-9) * ten)
 }
 
+// The same for a long object turned to show one end, allowing for that end being nearer and so looking bigger.
+//   turn: radians away from side-on. fill: the share of the screen's width it should take.
+export function fitWhole(size, distance, tan, turn, fill = 0.82) {
+  const d = Math.max(0.5, Math.min(2.5, distance)), edge = fill * tan[0]
+  const half = (size[0] * Math.cos(turn) + size[2] * Math.sin(turn)) / 2, nearer = (size[0] * Math.sin(turn) + size[2] * Math.cos(turn)) / 2
+  const across = (half + edge * nearer) / (edge * d), up = (size[1] + nearer) / (2 * d * tan[1] * 0.42)
+  const n = Math.max(1, across, up), step = 10 ** (Math.floor(Math.log10(n)) - 1)
+  return 1 / (Math.ceil(n / step - 1e-9) * step)
+}
+
+// Stands a very long object at real size so the part near its front is straight ahead and the rest runs away
+// from the viewer, as it would beside a real one. The viewer always stays outside it.
+//   at: the chosen spot, clear: metres kept between the viewer and its side, part: how far forward of its
+//   middle the part ahead is, as a share of its length
+export function standAlong({ at, eye, size, turn, scale = 1, clear = 24, part = 0.2 }) {
+  const x = at[0] - eye[0], z = at[2] - eye[2], far = Math.hypot(x, z)
+  const back = far > 1e-6 ? [x / far, 0, z / far] : [0, 0, -1], right = [-back[2], 0, back[0]]
+  const ahead = Math.max(far, clear / scale / Math.cos(turn)), along = size[0] * part, half = size[2] / 2
+  const across = along * Math.cos(turn) - half * Math.sin(turn), near = along * Math.sin(turn) + half * Math.cos(turn)
+  const position = at.map((v, i) => (i === 1 ? v : eye[i] + back[i] * (ahead + near) - right[i] * across))
+  return { position, back: back.map((v, i) => v * Math.cos(turn) + right[i] * Math.sin(turn)) }
+}
+
 // Ignores small tracking corrections and glides through larger ones, so a placed object never trembles.
 export class Steady {
   constructor(still = 0.015) { this.still = still; this.held = null; this.moving = false }
