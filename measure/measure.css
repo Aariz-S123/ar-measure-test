@@ -21,6 +21,18 @@
 
 .wm .wm-smooth { position: absolute; bottom: calc(var(--bottom) + 182px); left: 50%; transform: translateX(-50%); height: 40px; font-size: 15px }
 .wm .wm-smooth[aria-pressed=true] { background: #fff; color: #1c1c1e }
+.wm-compare { position: absolute; bottom: calc(var(--bottom) + 234px); left: 50%; transform: translateX(-50%); width: min(100% - 40px, 380px); display: flex; border-radius: 16px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px) }
+.wm .wm-compare button { min-width: 48px; min-height: 56px; font-size: 28px; line-height: 1 }
+.wm .wm-compare .wm-compare-main { flex: 1; min-width: 0; padding: 7px 0; font-size: 15px; line-height: 1.35 }
+.wm-compare b, .wm-compare span { display: block }
+.wm-compare b { font-weight: 600 }
+.wm-compare span { color: #d8d8dc }
+.wm-items { list-style: none; display: grid; gap: 12px }
+.wm .wm-items button { width: 100%; min-height: 64px; padding: 8px 12px; border-radius: 12px; background: #2c2c2e; display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 12px; text-align: left }
+.wm .wm-items [aria-pressed=true] { background: #55555a }
+.wm-items img { width: 76px; height: 48px; object-fit: contain }
+.wm-items b { font-weight: 600 }
+.wm-items p { padding: 4px 12px 0 !important; font-size: 13px }
 .wm-controls { position: absolute; bottom: calc(var(--bottom) + 88px); left: 50%; transform: translateX(-50%); width: min(100% - 56px, 380px); display: flex; align-items: center; justify-content: space-between }
 .wm .wm-round { width: 54px; height: 54px; border-radius: 50%; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); display: grid; place-items: center }
 .wm .wm-round:disabled { color: rgba(255, 255, 255, .35) }

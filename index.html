@@ -39,7 +39,8 @@
       document.body.innerHTML = '<p id="setup">This test page is not connected to Variant Launch yet.</p>'
     } else {
       // Directly under body: Variant Launch hides everything else while AR is running.
-      window.measure = mountMeasure(document.body)
+      const comparisons = await (await fetch('./comparisons/lengths.json')).json()
+      window.measure = mountMeasure(document.body, { comparisons })
     }
   </script>
 </body>

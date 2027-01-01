@@ -1,7 +1,7 @@
 // Everything drawn in 3D: reticle, endpoints, lines, distance pills, ruler ticks.
 import {
-  CanvasTexture, CircleGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Quaternion,
-  RingGeometry, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, Vector3,
+  CircleGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Quaternion,
+  RingGeometry, SphereGeometry, Vector3,
 } from 'three'
 import { Line2 } from 'three/addons/lines/Line2.js'
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
@@ -9,46 +9,10 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { formatResult, tickLevels } from '../core/units.js'
+import { ComparisonView } from './comparison.js'
+import { overlay, Pill, PILL_HEIGHT } from './pill.js'
 
-const PILL_HEIGHT = 30 // css px
 const FORWARD = new Vector3(0, 0, 1)
-const overlay = (extra) => ({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, ...extra })
-
-class Pill {
-  constructor() {
-    this.canvas = document.createElement('canvas')
-    this.sprite = new Sprite(new SpriteMaterial(overlay()))
-    this.sprite.renderOrder = 30
-    this.text = ''
-    this.width = 0
-  }
-
-  setText(text) {
-    if (text === this.text) return
-    this.text = text
-    const k = 3, c = this.canvas.getContext('2d'), font = `600 ${16 * k}px -apple-system, system-ui, sans-serif`
-    c.font = font
-    this.width = Math.ceil(c.measureText(text).width / k) + 24
-    this.canvas.width = this.width * k
-    this.canvas.height = PILL_HEIGHT * k
-    c.fillStyle = 'rgba(255,255,255,.96)'
-    c.beginPath()
-    c.roundRect(0, 0, this.canvas.width, this.canvas.height, (PILL_HEIGHT * k) / 2)
-    c.fill()
-    c.font = font
-    c.fillStyle = '#111'
-    c.textAlign = 'center'
-    c.textBaseline = 'middle'
-    c.fillText(text, this.canvas.width / 2, this.canvas.height / 2 + k)
-    // The size changed, so the GPU texture has to be recreated.
-    this.sprite.material.map?.dispose()
-    this.sprite.material.map = new CanvasTexture(this.canvas)
-    this.sprite.material.map.colorSpace = SRGBColorSpace
-    this.sprite.material.needsUpdate = true
-  }
-
-  dispose() { this.sprite.material.map?.dispose(); this.sprite.material.dispose() }
-}
 
 class SegmentView {
   constructor(parent) {
@@ -154,6 +118,7 @@ export class MeasureScene {
     this.segments = new Map()
     this.dots = []
     this.live = null
+    this.comparison = new ComparisonView(this.group, config.comparisonImages)
     this.dotGeometry = new SphereGeometry(1, 20, 14)
     this.dotMaterial = new MeshBasicMaterial(overlay())
 
@@ -177,6 +142,7 @@ export class MeasureScene {
     return {
       position: camera.position,
       quaternion: camera.quaternion,
+      tan: [1 / camera.projectionMatrix.elements[0], 1 / zoom], // half the view, as tangents
       metersPerPixel: (p) => (2 * Math.max(0.01, -p.clone().applyMatrix4(inverse).z)) / (zoom * height),
       project: (p) => {
         if (p.clone().applyMatrix4(inverse).z > -0.02) return null
@@ -187,9 +153,10 @@ export class MeasureScene {
   }
 
   // hit is the smoothed surface point under the reticle (or null).
-  update({ store, hit, view, showReticle }) {
+  update({ store, hit, view, showReticle, item }) {
     const vec = (p) => new Vector3().fromArray(p)
     const { units, scale } = store
+    this.comparison.update({ item, segment: store.segments.at(-1), store, view })
     const alive = new Set()
     for (const s of store.segments) {
       alive.add(s.id)
@@ -256,6 +223,7 @@ export class MeasureScene {
   dispose() {
     for (const v of this.segments.values()) v.dispose()
     this.live?.dispose()
+    this.comparison.dispose()
     this.reticle.children.forEach((m) => m.geometry.dispose())
     this.dotGeometry.dispose()
     this.dotMaterial.dispose()

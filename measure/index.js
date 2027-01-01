@@ -7,6 +7,7 @@ import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
 import { steadyPoint } from './core/planes.js'
+import { closestItem, compareText, formatBig } from './core/compare.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
@@ -23,6 +24,11 @@ const TEMPLATE = `
     </div>
     <p class="wm-hint" role="status" hidden></p>
     <button class="wm-chip wm-smooth" data-do="smooth" aria-pressed="false">Screen or glass</button>
+    <div class="wm-compare" hidden>
+      <button data-do="compare-previous" aria-label="Previous comparison">‹</button>
+      <button class="wm-compare-main" data-do="compare-list" aria-live="polite"><b></b><span></span></button>
+      <button data-do="compare-next" aria-label="Next comparison">›</button>
+    </div>
     <div class="wm-controls">
       <button class="wm-round" data-do="undo" aria-label="Undo" disabled>${icons.undo}</button>
       <button class="wm-add" data-do="add" aria-label="Add point" disabled>${icons.plus}</button>
@@ -79,6 +85,7 @@ export function mountMeasure(host, options = {}) {
   let current = null // reticle hit: { position, normal, distance, createAnchor?, snapped? }
   let samples = [], status = 'initializing', lastHitTime = 0
   let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
+  let chosen = null // the comparison item; null until the first measurement, 'off' when hidden
   let reference = null, askedScale = false // the known object being marked to set the scale
   let capture = null, stopLevel = null, toastUntil = 0, imageUrl = ''
 
@@ -117,7 +124,7 @@ export function mountMeasure(host, options = {}) {
 
     const shot = capture
     capture = null
-    view3d.update({ store, hit: current, view, showReticle: !shot })
+    view3d.update({ store, hit: current, view, showReticle: !shot, item: store.pending || look || reference || chosen === 'off' ? null : chosen })
     renderer.render(scene, camera)
     if (shot) shot()
     updateHints(frame.time)
@@ -169,7 +176,8 @@ export function mountMeasure(host, options = {}) {
         : look ? (far ? 'Aim at the same spot again and tap +' : 'Step sideways, still facing the same spot')
         : smooth ? 'Aim at an exact spot, like a corner, and tap +'
         : noSurface ? 'No surface found. Move slowly, or aim at a corner and tap +'
-          : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`) : ''
+          : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`)
+            : view3d.comparison.tooBig ? `Step back to see the whole ${chosen.name.toLowerCase()}` : ''
     if (hint.textContent !== text) hint.textContent = text
     hint.hidden = !text
   }
@@ -183,6 +191,39 @@ export function mountMeasure(host, options = {}) {
   function refresh() {
     button('clear').disabled = store.isEmpty
     button('undo').disabled = store.isEmpty && !look
+    refreshComparison()
+  }
+
+  // ---------- comparisons ----------
+  function refreshComparison() {
+    const segment = store.segments.at(-1), items = config.comparisons
+    const show = !!segment && !store.pending && !look && !reference && items.length > 0
+    $('.wm-compare').hidden = !show
+    if (!show) return
+    const meters = store.length(segment.a, segment.b)
+    chosen ??= closestItem(items, meters)
+    const off = chosen === 'off'
+    $('.wm-compare b').textContent = off ? 'Compare' : `${chosen.name}, ${formatBig(chosen.value, store.units)}`
+    $('.wm-compare span').textContent = off ? 'Show something famous behind it' : compareText(chosen, meters)
+  }
+
+  function stepComparison(by) {
+    const items = config.comparisons, at = items.indexOf(chosen)
+    chosen = items[at < 0 ? (by > 0 ? 0 : items.length - 1) : (at + by + items.length) % items.length]
+    refreshComparison()
+  }
+
+  function openComparisons() {
+    const items = config.comparisons
+    openSheet(`<h2>Compare with</h2><ul class="wm-items">${items.map((item, i) => `<li>
+        <button data-item="${i}" aria-pressed="${item === chosen}"><img alt="" src="${escape(config.comparisonImages + item.image)}">
+          <b>${escape(item.name)}</b><span>${formatBig(item.value, store.units)}${item.estimated ? ', made up' : ''}</span></button>
+        <p>${escape(item.note)}. ${item.sourceUrl ? `Source: ${escape(new URL(item.sourceUrl).hostname.replace('www.', ''))}` : ''}</p></li>`).join('')}</ul>
+      <p>Objects are shown at true size. Big ones stand further away so they fit in view.</p>
+      <button class="wm-text" data-do="compare-off">Hide comparison</button>`)
+    sheet.querySelectorAll('[data-item]').forEach((b) => {
+      b.onclick = () => { chosen = items[+b.dataset.item]; closeSheet(); refreshComparison() }
+    })
   }
 
   // ---------- actions ----------
@@ -211,6 +252,7 @@ export function mountMeasure(host, options = {}) {
       if (store.calibrate(result.segment, reference.length)) {
         toast('Scale set. Now measure anything', 4000)
         reference = null
+        refresh()
       } else {
         store.undo()
         toast('That did not work. Mark the other end again', 4000)
@@ -437,6 +479,10 @@ export function mountMeasure(host, options = {}) {
       button('smooth').setAttribute('aria-pressed', smooth)
       refresh()
     },
+    'compare-next': () => stepComparison(1),
+    'compare-previous': () => stepComparison(-1),
+    'compare-list': openComparisons,
+    'compare-off': () => { chosen = 'off'; closeSheet(); refreshComparison() },
     capture: takePicture,
     history: openHistory,
     'close-sheet': closeSheet,
