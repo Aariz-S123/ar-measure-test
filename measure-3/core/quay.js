@@ -19,6 +19,15 @@ export function floorProblem(hit, eye, scale = 1) {
   return (eye[1] - hit.position[1]) * scale < EYE_MIN ? 'That looks like a table. Tap the floor for real size' : ''
 }
 
+// The height the ship's water goes at, so that real size never has to wait for a tap.
+//   heights: world heights of level surfaces, best first. The first one low enough to be a floor wins.
+//   With none, a phone is taken to be held PHONE_UP metres above the floor, and the answer says it is a guess.
+export const PHONE_UP = 1.4
+export function floorUnder(heights, eye, scale = 1) {
+  const y = heights.find((h) => Number.isFinite(h) && (eye[1] - h) * scale >= EYE_MIN)
+  return y === undefined ? { floor: eye[1] - PHONE_UP / scale, guessed: true } : { floor: y, guessed: false }
+}
+
 // Stands the middle of the ship straight ahead, side-on, with its water level at the floor.
 // The floor's height is carried out level, so a slightly tilted floor reading cannot tip the ship.
 //   eye: world units, floor: world y, heading: from headingFrom, range: metres to the side,

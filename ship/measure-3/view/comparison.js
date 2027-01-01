@@ -147,7 +147,7 @@ export class ComparisonView {
     // full-size object uses the lowest ground found so far.
     const lowest = placed ? start[1] : Math.min(start[1], segment.b.position[1])
     const level = placed || (this.ratio < 1 && segment.a.normal[1] > 0.9) ? lowest : Math.min(lowest, ground.level ?? lowest)
-    const position = this.steady.update([start[0] + this.offset[0], level, start[2] + this.offset[2]], Math.min(0.1, (now - (this.last || now)) / 1000))
+    const position = this.steady.update([start[0] + this.offset[0], quay ? start[1] + this.offset[1] : level, start[2] + this.offset[2]], Math.min(0.1, (now - (this.last || now)) / 1000))
     this.last = now
 
     const t = ease((now - this.moved) / MOVE_TIME), place = new Vector3().fromArray(position)

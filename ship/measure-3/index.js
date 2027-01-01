@@ -10,7 +10,7 @@ import { steadyPoint } from './core/planes.js'
 import { canStand, closestItem, compareText, formatBig, Ground, needsWarning } from './core/compare.js'
 import { allAssets } from './core/catalogue.js'
 import { buildIndex, search } from './core/search.js'
-import { floorProblem, headingFrom, placeAtQuay, RANGES } from './core/quay.js'
+import { floorProblem, floorUnder, headingFrom, placeAtQuay, RANGES } from './core/quay.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
@@ -162,6 +162,8 @@ export function mountMeasure(host, options = {}) {
     capture = null
     const beside = inspecting()
     view3d.update({ store, hit: current, view, showReticle: !shot && (!beside || moving), quiet: !!placed && comparing() && chosen !== 'off' && !moving, comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground, aside: inspector.aside, gain: studio.gain, dim: status === 'limited' ? 0.55 : 1 } })
+    // Real size was asked for while the ship was still downloading.
+    if (comparing() && real.has(chosen) && view3d.comparison.ship && !placed?.quay && !moving) startShip()
     studio.use(view3d.comparison.look)
     studio.face(view3d.comparison.look === 'soft' ? view3d.comparison.face : 0)
     inspector.show(beside, moving)
@@ -273,15 +275,16 @@ export function mountMeasure(host, options = {}) {
   const inspecting = () => !!placed?.quay && real.has(chosen) && comparing()
 
   // Fixes the ship to the floor spot, straight ahead of the phone. Nothing but a new spot or a new choice changes it.
+  // change: { range, turn, floor: world height of the water, guessed }
   function lockShip(change = {}) {
     const eye = camera.position.toArray(), { ship } = view3d.comparison, old = placed.quay
     const beam = (ship.beam * chosen.value) / ship.length
     placed.quay = {
       ...placeAtQuay({
-        eye, floor: placed.position[1], heading: old?.heading || heading, scale: store.scale, length: chosen.value, beam,
+        eye, floor: change.floor ?? (old ? placed.position[1] + old.origin[1] - old.from[1] : placed.position[1]), heading: old?.heading || heading, scale: store.scale, length: chosen.value, beam,
         range: change.range ?? old?.range ?? RANGES.quay, turned: change.turn ? !old.turned : old?.turned ?? false,
       }),
-      from: [...placed.position], id: performance.now(),
+      from: [...placed.position], id: performance.now(), guessed: change.guessed ?? old?.guessed ?? false,
     }
     // Turning it round or changing what stands beside it keeps the middle where it was.
     if (change.turn) placed.quay.origin = old.origin.map((v, i) => v - old.from[i] + placed.position[i])
@@ -292,10 +295,19 @@ export function mountMeasure(host, options = {}) {
 
   function startShip() {
     closeSheet()
+    // Always shows it at once. Its water goes on the floor: where it stands, else the lowest floor seen, else a guess.
     const eye = camera.position.toArray()
-    if (placed && heading && !floorProblem({ position: placed.position, normal: placed.level || [0, 1, 0] }, eye, store.scale)) lockShip()
-    else moving = true // needs a floor first
-    refresh()
+    const level = placed && (!placed.level || !floorProblem({ position: placed.position, normal: placed.level }, eye, store.scale))
+    const { floor, guessed } = floorUnder([level ? placed.position[1] : NaN, ground.level ?? NaN], eye, store.scale)
+    // Pointing straight down has no direction, but the top of the phone then points ahead.
+    heading ||= headingFrom(new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray(), [0, 0, -1])
+    // Beside a measured line it has no spot of its own, so it borrows one until it goes back to being a scale model.
+    if (!placed) {
+      placeAt({ position: [eye[0] + heading[0] / store.scale, floor, eye[2] + heading[2] / store.scale], normal: [0, 1, 0] })
+      placed.borrowed = true
+    }
+    lockShip({ floor, guessed })
+    if (guessed) toast('Floor height is a guess. To set it, tap Move, then tap the floor', 6000)
   }
 
   function shipSheet() {
@@ -315,8 +327,9 @@ export function mountMeasure(host, options = {}) {
   }
 
   function resizeObject() {
-    if (moving) { moving = false; if (!real.has(chosen)) return }
+    moving = false
     if (real.delete(chosen)) {
+      if (placed?.borrowed && store.segments.length) { placed = null; refresh(); return } // back behind its line
       if (placed) placed.quay = null
       // Back to a whole view: if its spot is now out of sight or out of reach, stand it where the phone points.
       if (!view3d.comparison.homeInView) { waiting = chosen; seen = 0; refresh() }
@@ -365,10 +378,11 @@ export function mountMeasure(host, options = {}) {
     if (moving) {
       const problem = heading ? floorProblem(found, eye, store.scale) : 'Lift the phone a little, then tap the floor again'
       if (problem) { toast(problem, 3200); return }
-      const before = placed?.quay
+      const before = placed?.quay, borrowed = placed?.borrowed
       placeAt(found)
+      placed.borrowed = borrowed
       placed.quay = before && { ...before, heading } // the same distance and way round, facing the new way
-      lockShip()
+      lockShip({ floor: found.position[1], guessed: false })
       return
     }
     if (placed && Math.hypot(...found.position.map((v, i) => v - placed.position[i])) * store.scale < 0.04) return
@@ -397,7 +411,7 @@ export function mountMeasure(host, options = {}) {
       <p>A big open space works best. Watch where you walk.</p>`}
       <button class="wm-primary" data-do="place-anyway">Show real size</button>
       <button class="wm-quiet" data-do="close-sheet">Keep the scale model</button>`)
-    button('place-anyway').onclick = () => { if (ship) startShip(); else { real.add(item); closeSheet(); refresh() } }
+    button('place-anyway').onclick = () => { if (view3d.comparison.ship) startShip(); else { real.add(item); closeSheet(); refresh() } }
   }
 
   // Shows an object where one already stands or behind the line. Otherwise it waits for a surface to stand on.

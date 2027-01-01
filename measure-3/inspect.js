@@ -107,7 +107,7 @@ export function shipReport({ item, quay, position, eye, scale, projection, drawn
   return {
     build, tracking: `${backend}, ${tracking}`, id: item.id, mode: '1:1',
     lengthMetres: round(model.length * unit * item.stretch, 3), beamMetres: round(model.beam * unit * item.stretch, 3),
-    phoneAboveWater: round(y), sideAt: round(z - ship.beam / 2), stationFromBow: round(stationOf(eye, ship, scale) * ship.length),
+    phoneAboveWater: round(y), floor: quay.guessed ? 'guessed' : 'found', sideAt: round(z - ship.beam / 2), stationFromBow: round(stationOf(eye, ship, scale) * ship.length),
     endsAt: ends.map((v) => round(v)), turnBetweenEnds: round((sweep(eye, ship, scale) * 180) / Math.PI, 1),
     drawnAt: { nearer: round(1 / drawn.k, 3), near: round(near, 3), far: Number.isFinite(far) ? round(far, 1) : 'none', furthestDrawn: round((Math.max(...ends) * drawn.k) / scale) },
     ...model.report(ends), drawCalls: calls, triangles,
