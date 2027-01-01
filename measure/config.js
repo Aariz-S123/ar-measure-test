@@ -17,8 +17,8 @@ export const DEFAULTS = {
   maxRange: 8,
   snapPixels: 22, // reticle snaps to an existing endpoint inside this radius
 
-  // Things to compare with, and the folder that holds their 3D models and pictures. See core/compare.js.
-  comparisons: [],
+  // Things to compare with (content/catalogue.json), and the folder that holds their 3D models and pictures.
+  catalogue: null,
   comparisonFiles: './comparisons/',
 
   // Camera-to-line distance (metres) below which each ruler graduation level appears.

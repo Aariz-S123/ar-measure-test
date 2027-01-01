@@ -1,5 +1,5 @@
 // Comparison maths. No DOM, no three.js. All lengths are metres.
-//   item: { id, name, along: 'width' | 'height', value, image, note, sourceUrl, estimated }
+//   item: see resolveAsset in catalogue.js
 import { formatLength } from './units.js'
 
 // The item whose size is closest to the measured length, as a ratio.
@@ -18,7 +18,7 @@ const round = (n) => (n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Number(n.toPre
 export function compareText(item, meters) {
   const ratio = item.value / meters
   if (ratio > 0.95 && ratio < 1.05) return 'About the same size'
-  if (ratio > 1) return `About ${round(ratio)} of yours ${item.along === 'height' ? 'stacked up' : 'end to end'}`
+  if (ratio > 1) return `About ${round(ratio)} of yours ${{ height: 'stacked up', width: 'side by side' }[item.measure] || 'end to end'}`
   return `Yours is about ${round(1 / ratio)} times as long`
 }
 
@@ -45,14 +45,14 @@ export function standBehind({ a, b = null, eye, size, scale = 1, gap = 0.15 }) {
   }
   // How far its near side is from the viewer.
   let near = distance + gap / scale
-  if (big) near = Math.max(near, size[1] * 0.35, Math.min(size[0] * 0.2, 8 / scale)) // close enough to tower over you, far enough to take in
+  if (big) near = Math.max(near, size[1] * 0.35, Math.min(size[0] * 0.35, 8 / scale)) // close enough to tower over you, far enough to take in
   const push = b || big ? near - distance + size[2] / 2 : 0
   return { position: middle.map((v, i) => v + back[i] * push), back }
 }
 
 // Ask before showing these: they fill the view and pass through walls or the ceiling.
 export const needsWarning = (item, indoors) =>
-  item.value > 6 || (indoors && item.along === 'height' && item.value > 2.5)
+  item.value > 6 || (indoors && item.measure === 'height' && item.value > 2.5)
 
 // Shortest level distance from the viewer to an object standing at position.
 export function distanceTo({ position, back, size, eye }) {
@@ -84,4 +84,36 @@ export class Ground {
   }
 
   get indoors() { return this.walls >= 8 }
+}
+
+const EYE_HEIGHT = 1.4 // of a held phone, used only until a real surface is found
+
+// Where a tap lands. Always gives a spot, so placing never has to wait for a surface.
+//   origin, direction: the tapped ray. current: the surface under the reticle, if any.
+//   floor: the known ground height, or null. far: the most metres away it may land.
+// Returns { position, normal, level, exact } where level is the height used, or null for a raised surface.
+export function tapSpot({ origin, direction, current = null, floor = null, scale = 1, far = 15 }) {
+  const sideways = Math.hypot(direction[0], direction[2])
+  const at = (level) => {
+    const t = (level - origin[1]) / direction[1]
+    return direction[1] < -0.02 && t > 0 ? t * sideways : Infinity
+  }
+  const spot = (d, level) => {
+    const k = sideways > 1e-6 ? d / sideways : 0
+    return [origin[0] + direction[0] * k, level, origin[2] + direction[2] * k]
+  }
+  const normal = [0, 1, 0]
+  if (current?.normal[1] > 0.9) {
+    // A table, step or floor: trust it close to where it was seen.
+    const level = current.position[1], d = at(level)
+    if (d < Infinity) {
+      const position = spot(d, level)
+      if (Math.hypot(position[0] - current.position[0], position[2] - current.position[2]) * scale < 1) return { position, normal, level: null, exact: true }
+    }
+  }
+  const level = floor ?? origin[1] - EYE_HEIGHT / scale
+  let most = far / scale
+  // Do not land behind a wall.
+  if (current && Math.abs(current.normal[1]) < 0.3) most = Math.min(most, Math.hypot(current.position[0] - origin[0], current.position[2] - origin[2]))
+  return { position: spot(Math.min(at(level), most), level), normal, level, exact: floor !== null }
 }

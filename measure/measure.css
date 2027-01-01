@@ -1,5 +1,5 @@
 /* Everything is scoped under .wm, so this can sit inside another app. */
-.wm { position: absolute; inset: 0; overflow: hidden; background: #000; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-tap-highlight-color: transparent; font: 400 16px/1.4 -apple-system, system-ui, 'Segoe UI', Roboto, sans-serif; --glass: rgba(38, 38, 40, .62); --bottom: env(safe-area-inset-bottom, 0px) }
+.wm { --keyboard: 0px; position: absolute; inset: 0; overflow: hidden; background: #000; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-tap-highlight-color: transparent; font: 400 16px/1.4 -apple-system, system-ui, 'Segoe UI', Roboto, sans-serif; --glass: rgba(38, 38, 40, .62); --bottom: env(safe-area-inset-bottom, 0px) }
 .wm *, .wm *::before { box-sizing: border-box }
 .wm [hidden] { display: none !important }
 .wm.wm-xr { background: transparent }
@@ -33,7 +33,16 @@
 .wm-items { list-style: none; display: grid; gap: 12px }
 .wm .wm-items button { width: 100%; min-height: 64px; padding: 8px 12px; border-radius: 12px; background: #2c2c2e; display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 12px; text-align: left }
 .wm .wm-items [aria-pressed=true] { background: #55555a }
-.wm-items img { width: 76px; height: 48px; object-fit: contain }
+.wm-items img, .wm-items i { width: 76px; height: 52px; object-fit: contain }
+.wm-items i { border: 2px dashed #ffd60a; border-radius: 4px; height: 40px }
+.wm-items span { text-align: right; font-size: 14px; color: #d8d8dc }
+.wm-sheet.wm-objects { height: min(78%, 100% - var(--keyboard) - 24px); max-height: none; bottom: var(--keyboard) }
+.wm .wm-search { width: 100%; height: 50px; padding: 0 16px; border: 1px solid #48484a; border-radius: 12px; background: #111113; color: #fff; font: inherit; font-size: 17px; user-select: text; -webkit-user-select: text; -webkit-appearance: none; appearance: none }
+.wm-groups { display: flex; gap: 8px; margin: 0 -20px; padding: 0 20px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none }
+.wm .wm-groups button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 12px; background: #2c2c2e; font-size: 15px }
+.wm .wm-groups [aria-pressed=true] { background: #fff; color: #1c1c1e }
+/* iOS only sends taps from things that look clickable. */
+.wm.wm-running { cursor: pointer }
 .wm-items b { font-weight: 600 }
 .wm-items p { padding: 4px 12px 0 !important; font-size: 13px }
 .wm-controls { position: absolute; bottom: calc(var(--bottom) + 88px); left: 50%; transform: translateX(-50%); width: min(100% - 56px, 380px); display: flex; align-items: center; justify-content: space-between }

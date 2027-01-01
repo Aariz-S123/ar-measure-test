@@ -7,7 +7,9 @@ import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
 import { steadyPoint } from './core/planes.js'
-import { closestItem, compareText, formatBig, Ground, needsWarning } from './core/compare.js'
+import { closestItem, compareText, formatBig, Ground, needsWarning, tapSpot } from './core/compare.js'
+import { allAssets } from './core/catalogue.js'
+import { buildIndex, search } from './core/search.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
@@ -25,7 +27,7 @@ const TEMPLATE = `
     <p class="wm-hint" role="status" hidden></p>
     <div class="wm-chips">
       <button class="wm-chip" data-do="smooth" aria-pressed="false">Screen or glass</button>
-      <button class="wm-chip" data-do="place" disabled>Place here</button>
+      <button class="wm-chip" data-do="compare-all">Objects</button>
     </div>
     <div class="wm-compare" hidden>
       <button data-do="compare-previous" aria-label="Previous comparison">‹</button>
@@ -55,6 +57,7 @@ const TEMPLATE = `
   <div class="wm-backdrop" data-do="close-sheet" hidden></div>
   <section class="wm-sheet" role="dialog" aria-modal="true" hidden></section>`
 
+const WORDS = { length: 'long', width: 'wide', height: 'tall' }
 const escape = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function safeStorage() {
@@ -69,6 +72,8 @@ export function mountMeasure(host, options = {}) {
   host.append(root)
   const $ = (selector) => root.querySelector(selector)
   const button = (name) => $(`[data-do="${name}"]`)
+  const items = config.catalogue ? allAssets(config.catalogue) : []
+  const byId = new Map(items.map((i) => [i.id, i])), index = config.catalogue ? buildIndex(config.catalogue) : []
   const overlayCanvas = $('.wm-overlay'), feedCanvas = $('.wm-feed'), sheet = $('.wm-sheet')
 
   const renderer = new WebGLRenderer({ canvas: overlayCanvas, alpha: true, antialias: true, logarithmicDepthBuffer: true })
@@ -89,7 +94,7 @@ export function mountMeasure(host, options = {}) {
   let samples = [], status = 'initializing', lastHitTime = 0
   let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
   let chosen = null // the comparison item; null until the first measurement, 'off' when hidden
-  let placed = null // a spot chosen for the comparison: { id, position, normal, anchor? }
+  let placed = null // a spot chosen for the comparison: { id, position, normal, anchor?, ray?, level?, after }
   let ground = new Ground()
   const allowed = new Set() // objects already shown, or confirmed after the warning
   let reference = null, askedScale = false // the known object being marked to set the scale
@@ -116,7 +121,7 @@ export function mountMeasure(host, options = {}) {
     if (frame.resolveAnchor) {
       const points = store.segments.flatMap((s) => [s.a, s.b])
       if (store.pending) points.push(store.pending)
-      if (placed) points.push(placed)
+      if (placed?.anchor) points.push(placed)
       for (const p of points) {
         const moved = p.anchor && frame.resolveAnchor(p.anchor)
         if (moved) p.position = moved
@@ -128,6 +133,7 @@ export function mountMeasure(host, options = {}) {
       ? { origin: [...frame.position], direction: new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray() } : null
     pin = frame.createAnchor
     updateHit(frame, view)
+    settle()
 
     const shot = capture
     capture = null
@@ -177,7 +183,7 @@ export function mountMeasure(host, options = {}) {
     const noSurface = !current && time - lastHitTime > 600
     const far = look && sight && angleBetween(look, sight) >= MIN_ANGLE
     button('add').disabled = look ? !far : !(current || (sight && (smooth || noSurface)))
-    button('place').disabled = !current || !!store.pending || !config.comparisons.length
+    button('compare-all').disabled = !!store.pending || !!look || !!reference || !items.length
     const hint = $('.wm-hint')
     if (time < toastUntil) return
     const text = status === 'initializing' ? backend.scanHint
@@ -205,11 +211,10 @@ export function mountMeasure(host, options = {}) {
   }
 
   // ---------- comparisons ----------
-  const comparing = () => !store.pending && !look && !reference && (!!placed || store.segments.length > 0) && config.comparisons.length > 0
+  const comparing = () => !store.pending && !look && !reference && (!!placed || store.segments.length > 0) && items.length > 0
 
   function refreshComparison() {
-    const segment = store.segments.at(-1), items = config.comparisons
-    button('place').textContent = placed ? 'Move here' : 'Place here'
+    const segment = store.segments.at(-1)
     $('.wm-compare').hidden = !comparing()
     if (!comparing()) return
     const meters = segment && store.length(segment.a, segment.b)
@@ -219,7 +224,7 @@ export function mountMeasure(host, options = {}) {
     const waiting = !off && !allowed.has(chosen)
     $('.wm-compare').classList.toggle('wm-waiting', waiting)
     $('.wm-compare b').textContent = off ? 'Compare' : `${chosen.name}, ${formatBig(chosen.value, store.units)}`
-    $('.wm-compare span').textContent = off ? 'Show something famous here' : waiting ? 'Very big. Tap to place it' : segment ? compareText(chosen, meters) : 'Measure something to compare it'
+    $('.wm-compare span').textContent = off ? 'Show something famous here' : waiting ? 'Very big. Tap to place it' : segment ? compareText(chosen, meters) : 'Tap the ground to move it'
   }
 
   // Tracking restarted: old spots and floor heights mean nothing now.
@@ -231,30 +236,50 @@ export function mountMeasure(host, options = {}) {
   }
 
   function stepComparison(by) {
-    const items = config.comparisons, at = items.indexOf(chosen)
+    const at = items.indexOf(chosen)
     chosen = items[at < 0 ? (by > 0 ? 0 : items.length - 1) : (at + by + items.length) % items.length]
     refreshComparison()
   }
 
-  // Stands the object at the reticle, with or without a measurement.
-  function placeHere() {
-    if (!current || store.pending) return
-    if (!chosen || chosen === 'off') chosen = config.comparisons[0]
-    const hit = { ...current } // the phone may move while the warning is open
-    if (needsWarning(chosen, ground.indoors) && !allowed.has(chosen)) warnFirst(chosen, () => placeAt(hit))
-    else placeAt(hit)
+  // The direction through a spot on the screen, in world space.
+  function rayAt(x, y) {
+    const far = new Vector3((x / root.clientWidth) * 2 - 1, 1 - (y / root.clientHeight) * 2, 0.5).unproject(camera)
+    return { origin: camera.position.toArray(), direction: far.sub(camera.position).normalize().toArray() }
   }
 
-  function placeAt(hit) {
-    const spot = placed = { id: `${Date.now()}`, position: [...hit.position], normal: [...hit.normal], anchor: hit.anchor }
-    if (!spot.anchor) hit.createAnchor?.(spot.position)?.then((a) => { spot.anchor = a }, () => {})
-    look = null
+  // A tap on the camera view stands the chosen object there. It works before any surface is found.
+  function tapGround(x, y) {
+    if (!items.length || store.pending || look || smooth || reference) return
+    if (!chosen || chosen === 'off') { toast('Tap Objects to choose something to place'); return }
+    const ray = rayAt(x, y)
+    if (needsWarning(chosen, ground.indoors) && !allowed.has(chosen)) warnFirst(chosen, () => placeAlong(ray))
+    else placeAlong(ray)
+  }
+
+  function placeAlong(ray, far) {
+    const spot = tapSpot({ ...ray, current, floor: ground.level, scale: store.scale, far })
+    placed = { id: `${Date.now()}`, ...spot, ray: { ...ray, far }, after: store.segments.length }
+    if (spot.exact) fix(placed)
     navigator.vibrate?.(10)
     refresh()
   }
 
+  // Ties the spot to the real world, so it follows when tracking corrects itself.
+  function fix(spot) {
+    const at = spot.position
+    pin?.(at)?.then((a) => { if (spot.position === at) spot.anchor = a }, () => {})
+  }
+
+  // The real ground was found, or found to be lower: stand on it, still under the tapped spot.
+  function settle() {
+    const floor = ground.level
+    if (!placed || placed.level === null || floor === null || (placed.exact && Math.abs(floor - placed.level) < 0.03)) return
+    Object.assign(placed, tapSpot({ ...placed.ray, floor, scale: store.scale }), { anchor: null })
+    fix(placed)
+  }
+
   function warnFirst(item, then = refresh) {
-    const size = `${formatBig(item.value, store.units)} ${item.along === 'height' ? 'tall' : 'long'}`
+    const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`
     openSheet(`<h2>${escape(item.name)} is ${size}</h2>
       <p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
         You will see one part at a time, so look up and swing your phone to see the rest.</p>
@@ -265,17 +290,59 @@ export function mountMeasure(host, options = {}) {
     button('place-anyway').onclick = () => { allowed.add(item); closeSheet(); then(); refresh() }
   }
 
-  function openComparisons() {
-    const items = config.comparisons
-    openSheet(`<h2>Compare with</h2><ul class="wm-items">${items.map((item, i) => `<li>
-        <button data-item="${i}" aria-pressed="${item === chosen}"><img alt="" src="${escape(config.comparisonFiles + item.image)}">
-          <b>${escape(item.name)}</b><span>${formatBig(item.value, store.units)}${item.estimated ? ', made up' : ''}</span></button>
-        <p>${escape(item.note)}. ${item.sourceUrl ? `Source: ${escape(new URL(item.sourceUrl).hostname.replace('www.', ''))}` : ''}</p></li>`).join('')}</ul>
-      <p>Objects always have their true size. You get a warning before a very big one is placed.</p>
-      <button class="wm-text" data-do="compare-off">Hide comparison</button>`)
-    sheet.querySelectorAll('[data-item]').forEach((b) => {
-      b.onclick = () => { chosen = items[+b.dataset.item]; closeSheet(); refreshComparison(); if (!allowed.has(chosen)) warnFirst(chosen) }
-    })
+  // Shows an object right away: where one already stands, behind the line, or on the ground ahead.
+  function choose(item) {
+    const show = () => {
+      if (placed || store.segments.length) return
+      placeAlong(rayAt(root.clientWidth / 2, root.clientHeight / 2), 4)
+      toast('Tap the ground to move it', 4000)
+    }
+    chosen = item
+    closeSheet()
+    refreshComparison()
+    if (needsWarning(item, ground.indoors) && !allowed.has(item)) warnFirst(item, show)
+    else { show(); refresh() }
+  }
+
+  function objectRow(item) {
+    const about = item.estimated ? 'about this size' : item.generic ? 'typical' : item.categoryName
+    const shape = { 'stand-in': 'Real size, generic shape. ', outline: 'Real size, shown as a box. ' }[item.fidelity] || ''
+    const source = item.sourceUrl ? ` Source: ${new URL(item.sourceUrl).hostname.replace('www.', '')}` : ''
+    return `<li><button data-item="${item.id}" aria-pressed="${item === chosen}">${item.model ? `<img alt="" loading="lazy" src="${escape(config.comparisonFiles + item.model.image)}">` : '<i></i>'}
+      <b>${escape(item.name)}</b><span>${formatBig(item.value, store.units)} ${WORDS[item.measure]}<br>${escape(about)}</span></button>
+      <p>${escape(`${shape}${item.note}${item.note ? '.' : ''}${source}`)}</p></li>`
+  }
+
+  function openObjects() {
+    let group = null
+    openSheet(`<h2>Objects</h2>
+      <input class="wm-search" type="search" placeholder="Try Titanic or 747" aria-label="Search objects" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <div class="wm-groups">${[{ id: '', name: 'All' }, ...config.catalogue.groups].map((g) => `<button data-group="${g.id}" aria-pressed="${!g.id}">${escape(g.name)}</button>`).join('')}</div>
+      <ul class="wm-items"></ul>
+      <button class="wm-text" data-do="compare-off">Hide the object</button>`)
+    sheet.classList.add('wm-objects')
+    const input = sheet.querySelector('.wm-search'), list = sheet.querySelector('.wm-items')
+    const draw = () => {
+      const typed = input.value.trim()
+      // Nothing typed: the general objects, plus the exact ones once a group is picked.
+      const found = typed ? search(index, typed, { group, limit: 20 }) : index.filter((i) => (group ? i.group === group : i.kind === 'category'))
+      list.innerHTML = found.map((i) => objectRow(byId.get(i.id))).join('')
+        || `<li><p role="status">Nothing called “${escape(typed)}” yet. ${group ? 'Try All, or a' : 'Try a'} general word like ship or tower.</p></li>`
+    }
+    input.oninput = draw
+    input.onkeydown = (e) => { if (e.key === 'Enter') input.blur() }
+    sheet.querySelector('.wm-groups').onclick = (e) => {
+      const b = e.target.closest('[data-group]')
+      if (!b) return
+      group = b.dataset.group || null
+      sheet.querySelectorAll('[data-group]').forEach((g) => g.setAttribute('aria-pressed', g === b))
+      draw()
+    }
+    list.onclick = (e) => {
+      const b = e.target.closest('[data-item]')
+      if (b) choose(byId.get(b.dataset.item))
+    }
+    draw()
   }
 
   // ---------- actions ----------
@@ -356,6 +423,8 @@ export function mountMeasure(host, options = {}) {
   function openSheet(html) {
     sheet.innerHTML = `<button class="wm-close" data-do="close-sheet" aria-label="Close">×</button>${html}`
     sheet.hidden = false
+    sheet.classList.remove('wm-objects')
+    sheet.scrollTop = 0
     $('.wm-backdrop').hidden = false
   }
   function closeSheet() {
@@ -526,12 +595,11 @@ export function mountMeasure(host, options = {}) {
     add: addPoint,
     undo: () => {
       if (look) look = null
-      else if (store.isEmpty) placed = null
+      else if (placed && !store.pending && store.segments.length <= placed.after) placed = null
       else { store.undo(); return }
       refresh()
     },
     clear: () => { look = placed = null; allowed.clear(); store.clear() },
-    place: placeHere,
     smooth: () => {
       smooth = !smooth
       look = null
@@ -541,8 +609,8 @@ export function mountMeasure(host, options = {}) {
     },
     'compare-next': () => stepComparison(1),
     'compare-previous': () => stepComparison(-1),
-    'compare-list': () => (button('compare-list').closest('.wm-waiting') ? warnFirst(chosen) : openComparisons()),
-    'compare-all': openComparisons,
+    'compare-list': () => (button('compare-list').closest('.wm-waiting') ? warnFirst(chosen) : openObjects()),
+    'compare-all': openObjects,
     'compare-off': () => { chosen = 'off'; closeSheet(); refreshComparison() },
     capture: takePicture,
     history: openHistory,
@@ -559,10 +627,18 @@ export function mountMeasure(host, options = {}) {
     if (target) actions[target.dataset.do]?.()
     else if (running && $('.wm-level').hidden && !e.target.closest('.wm-sheet')) {
       const box = root.getBoundingClientRect()
-      const id = view3d.segmentAt(e.clientX - box.left, e.clientY - box.top)
+      const x = e.clientX - box.left, y = e.clientY - box.top
+      const id = view3d.segmentAt(x, y)
       if (id) openSegment(id)
+      else if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 12) tapGround(x, y)
     }
   })
+  let pressed = { x: 0, y: 0 } // tells a tap from a drag
+  root.addEventListener('pointerdown', (e) => { pressed = { x: e.clientX, y: e.clientY } })
+  // Keep the object search above the phone's keyboard.
+  const screen = window.visualViewport
+  const fitKeyboard = () => root.style.setProperty('--keyboard', `${Math.max(0, Math.round(innerHeight - screen.height - screen.offsetTop))}px`)
+  screen?.addEventListener('resize', fitKeyboard)
 
   refresh()
   prepare().then(() => { if (!destroyed && !running) showStart() }, fail)
@@ -577,6 +653,7 @@ export function mountMeasure(host, options = {}) {
       backend?.stop()
       stopLevel?.()
       observer.disconnect()
+      screen?.removeEventListener('resize', fitKeyboard)
       URL.revokeObjectURL(imageUrl)
       view3d.dispose()
       renderer.dispose()
