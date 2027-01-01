@@ -22,7 +22,7 @@
   <meta name="theme-color" content="#111113">
   <title>New ship preview</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./measure/measure.css">
+  <link rel="stylesheet" href="./measure-2/measure.css">
   <style>html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none } #setup { position: fixed; inset: 0; display: grid; place-items: center; padding: 32px; color: #fff; font: 18px/1.5 -apple-system, system-ui, sans-serif; text-align: center }</style>
   <script type="importmap">
     { "imports": {
@@ -33,15 +33,15 @@
 </head>
 <body>
   <script type="module">
-    import { mountMeasure } from './measure/index.js'
-    import { isIOS } from './measure/ar/index.js'
+    import { mountMeasure } from './measure-2/index.js'
+    import { isIOS } from './measure-2/ar/index.js'
     if (isIOS() && !sdkKey) {
       document.body.innerHTML = '<p id="setup">This test page is not connected to Variant Launch yet.</p>'
     } else {
       // Directly under body: Variant Launch hides everything else while AR is running.
-      const catalogue = await (await fetch('../comparisons/catalogue.json')).json()
-      const previewModels = { 'cruise-ship.glb': 'cruise-ship-pilot.glb' }
-      window.measure = mountMeasure(document.body, { catalogue, previewModels, comparisonFiles: '../comparisons/' })
+      const catalogue = await (await fetch('./catalogue.json')).json()
+      const previewModels = { 'cruise-ship.glb': '../ship/cruise-ship.glb' }
+      window.measure = mountMeasure(document.body, { catalogue, previewModels, comparisonFiles: '../comparisons/', build: '2e4955f' })
     }
   </script>
 </body>

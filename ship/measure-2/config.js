@@ -24,6 +24,9 @@ export const DEFAULTS = {
   // Try out a new version of a model before it replaces the old one: { 'old.glb': 'new.glb' }.
   previewModels: {},
 
+  // Shown in the ship's test report, to tell versions apart.
+  build: 'dev',
+
   // Camera-to-line distance (metres) below which each ruler graduation level appears.
   tickDistances: [0.9, 0.5, 0.28],
 }

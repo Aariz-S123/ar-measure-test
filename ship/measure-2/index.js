@@ -10,11 +10,13 @@ import { steadyPoint } from './core/planes.js'
 import { canStand, closestItem, compareText, formatBig, Ground, needsWarning } from './core/compare.js'
 import { allAssets } from './core/catalogue.js'
 import { buildIndex, search } from './core/search.js'
+import { floorProblem, headingFrom, placeAtQuay, RANGES } from './core/quay.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
 import { Studio } from './view/studio.js'
 import { icons } from './view/icons.js'
+import { INSPECT, Inspector, shipReport } from './inspect.js'
 import { requestMotionPermission, startLevel } from './level.js'
 
 const TEMPLATE = `
@@ -40,7 +42,7 @@ const TEMPLATE = `
       <button class="wm-round" data-do="undo" aria-label="Undo" disabled>${icons.undo}</button>
       <button class="wm-add" data-do="add" aria-label="Add point" disabled>${icons.plus}</button>
       <button class="wm-shutter" data-do="capture" aria-label="Take picture"><i></i></button>
-    </div>
+    </div>${INSPECT}
   </div>
   <section class="wm-level" hidden>
     <div class="wm-horizon"></div><div class="wm-bubble"></div>
@@ -90,10 +92,10 @@ export function mountMeasure(host, options = {}) {
   const studio = new Studio(renderer, scene)
   if (Object.keys(config.previewModels).length) {
     studio.prepare('soft') // now, not in the middle of an AR frame
-    renderer.localClippingEnabled = true // hides the part of a floating ship that is under water
     $('.wm-start h1').textContent = 'Measure: new ship preview'
   }
   const view3d = new MeasureScene(scene, config)
+  const inspector = new Inspector(root, config)
 
   const store = new MeasureStore({
     storage: safeStorage(), key: config.storageKey, units: config.units, onChange: refresh,
@@ -109,6 +111,7 @@ export function mountMeasure(host, options = {}) {
   const real = new Set() // big objects the user asked to see at real size
   let waiting = null, seen = 0 // an object to place as soon as the phone finds somewhere to stand it
   let pick = null, lastTap = 0
+  let moving = false, heading = null, projection = null // placing a ship at real size: waiting for a tap on the floor
   let reference = null, askedScale = false // the known object being marked to set the scale
   let capture = null, stopLevel = null, toastUntil = 0, imageUrl = ''
 
@@ -128,6 +131,9 @@ export function mountMeasure(host, options = {}) {
     camera.updateMatrix()
     camera.updateMatrixWorld(true)
     camera.projectionMatrix.fromArray(frame.projection)
+    projection = frame.projection
+    const forward = new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray()
+    heading = headingFrom(forward, heading)
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
 
     if (frame.resolveAnchor) {
@@ -142,7 +148,7 @@ export function mountMeasure(host, options = {}) {
 
     const view = view3d.makeView(camera, root.clientWidth, root.clientHeight)
     sight = status === 'normal'
-      ? { origin: [...frame.position], direction: new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray() } : null
+      ? { origin: [...frame.position], direction: forward } : null
     pin = frame.createAnchor
     updateHit(frame, view)
     pick = frame.pickAt
@@ -154,8 +160,19 @@ export function mountMeasure(host, options = {}) {
 
     const shot = capture
     capture = null
-    view3d.update({ store, hit: current, view, showReticle: !shot, quiet: !!placed && comparing() && chosen !== 'off', comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground } })
+    const beside = inspecting()
+    view3d.update({ store, hit: current, view, showReticle: !shot && (!beside || moving), quiet: !!placed && comparing() && chosen !== 'off' && !moving, comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground, aside: inspector.aside, gain: studio.gain, dim: status === 'limited' ? 0.55 : 1 } })
     studio.use(view3d.comparison.look)
+    studio.face(view3d.comparison.look === 'soft' ? view3d.comparison.face : 0)
+    inspector.show(beside, moving)
+    if (beside && view3d.comparison.quay) {
+      const { quay, drawn } = view3d.comparison, position = drawn.place.toArray()
+      const numbers = (all) => all.map((v) => +v.toFixed(4))
+      inspector.update({
+        time: frame.time, item: chosen, quay, position, eye: frame.position, forward, scale: store.scale, units: store.units,
+        state: () => ({ status, eye: numbers(frame.position), looking: numbers(frame.quaternion), ship: numbers(position), yaw: +drawn.yaw.toFixed(5), nearer: +drawn.k.toFixed(5), calls: renderer.info.render.calls }),
+      })
+    }
     showResize()
     renderer.render(scene, camera)
     if (shot) shot()
@@ -209,6 +226,7 @@ export function mountMeasure(host, options = {}) {
       : status === 'limited' ? 'Tracking is weak. Slow down and aim at a detailed area'
         : look ? (far ? 'Aim at the same spot again and tap +' : 'Step sideways, still facing the same spot')
         : smooth ? 'Aim at an exact spot, like a corner, and tap +'
+        : moving ? 'Face the way you want to look, then tap clear floor'
         : waiting ? `Point at the floor or a table to place the ${waiting.generic ? waiting.name.toLowerCase() : waiting.name}`
         : noSurface && !comparing() ? 'No surface found. Move slowly, or aim at a corner and tap +'
           : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`)
@@ -251,8 +269,55 @@ export function mountMeasure(host, options = {}) {
     if (chip.textContent !== text) chip.textContent = text
   }
 
+  // ---------- beside a ship at real size ----------
+  const inspecting = () => !!placed?.quay && real.has(chosen) && comparing()
+
+  // Fixes the ship to the floor spot, straight ahead of the phone. Nothing but a new spot or a new choice changes it.
+  function lockShip(change = {}) {
+    const eye = camera.position.toArray(), { ship } = view3d.comparison, old = placed.quay
+    const beam = (ship.beam * chosen.value) / ship.length
+    placed.quay = {
+      ...placeAtQuay({
+        eye, floor: placed.position[1], heading: old?.heading || heading, scale: store.scale, length: chosen.value, beam,
+        range: change.range ?? old?.range ?? RANGES.quay, turned: change.turn ? !old.turned : old?.turned ?? false,
+      }),
+      from: [...placed.position], id: performance.now(),
+    }
+    // Turning it round or changing what stands beside it keeps the middle where it was.
+    if (change.turn) placed.quay.origin = old.origin.map((v, i) => v - old.from[i] + placed.position[i])
+    real.add(chosen)
+    moving = false
+    refresh()
+  }
+
+  function startShip() {
+    closeSheet()
+    const eye = camera.position.toArray()
+    if (placed && heading && !floorProblem({ position: placed.position, normal: placed.level || [0, 1, 0] }, eye, store.scale)) lockShip()
+    else moving = true // needs a floor first
+    refresh()
+  }
+
+  function shipSheet() {
+    const { html, bind } = inspector.sheet(placed.quay, store.units, {
+      change: (what, range) => {
+        if (what === 'range') lockShip({ range })
+        if (what === 'turn') lockShip({ turn: true })
+        closeSheet()
+      },
+      report: () => {
+        const c = view3d.comparison
+        return shipReport({ item: { ...chosen, stretch: chosen.value / c.ship.length }, quay: c.quay, position: c.drawn.place.toArray(), eye: camera.position.toArray(), scale: store.scale, projection, drawn: c.drawn, model: c.ship, backend: backend.name, tracking: status, build: config.build, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles })
+      },
+    })
+    openSheet(html)
+    bind(sheet)
+  }
+
   function resizeObject() {
+    if (moving) { moving = false; if (!real.has(chosen)) return }
     if (real.delete(chosen)) {
+      if (placed) placed.quay = null
       // Back to a whole view: if its spot is now out of sight or out of reach, stand it where the phone points.
       if (!view3d.comparison.homeInView) { waiting = chosen; seen = 0; refresh() }
       return
@@ -264,6 +329,8 @@ export function mountMeasure(host, options = {}) {
   // Tracking restarted: old spots and floor heights mean nothing now.
   function forgetPlace() {
     placed = waiting = null
+    moving = false
+    heading = null
     real.clear()
     ground = new Ground()
     refresh()
@@ -284,7 +351,7 @@ export function mountMeasure(host, options = {}) {
 
   // A tap on the camera view stands the chosen object there, but only on a level surface the phone has found.
   async function tapGround(x, y) {
-    if (!items.length || store.pending || look || smooth || reference) return
+    if (!items.length || store.pending || look || smooth || reference || (inspecting() && !moving)) return
     if (!chosen || chosen === 'off') { toast('Tap Objects to choose something to place'); return }
     const ray = rayAt(x, y), eye = [...ray.origin], tap = lastTap = performance.now()
     let found = null
@@ -295,6 +362,15 @@ export function mountMeasure(host, options = {}) {
     if (tap !== lastTap || !running) return // a newer tap won
     found ||= ground.under(ray, store.scale)
     if (!found) { toast('No level surface there yet. Tap the floor or a table, or move the phone slowly over it', 3200); return }
+    if (moving) {
+      const problem = heading ? floorProblem(found, eye, store.scale) : 'Lift the phone a little, then tap the floor again'
+      if (problem) { toast(problem, 3200); return }
+      const before = placed?.quay
+      placeAt(found)
+      placed.quay = before && { ...before, heading } // the same distance and way round, facing the new way
+      lockShip()
+      return
+    }
     if (placed && Math.hypot(...found.position.map((v, i) => v - placed.position[i])) * store.scale < 0.04) return
     placeAt(found)
   }
@@ -303,7 +379,7 @@ export function mountMeasure(host, options = {}) {
     if (waiting) chosen = waiting
     waiting = null
     if (auto) view3d.comparison.wasReady = false // work out its scale again for this spot
-    const spot = placed = { id: `${Date.now()}`, position: [...hit.position], normal: [0, 1, 0], auto, after: store.segments.length }
+    const spot = placed = { id: `${Date.now()}`, position: [...hit.position], normal: [0, 1, 0], level: hit.normal, auto, after: store.segments.length }
     // An anchor ties it to the real world, so it follows when tracking corrects itself.
     pin?.(spot.position)?.then((a) => { spot.anchor = a }, () => {})
     navigator.vibrate?.(10)
@@ -312,14 +388,16 @@ export function mountMeasure(host, options = {}) {
   }
 
   function warnFirst(item) {
-    const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`
+    const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`, ship = view3d.comparison.ship
     openSheet(`<h2>${escape(item.name)} is ${size}</h2>
-      <p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
-        You will see one part at a time, so look up and swing your phone to see the rest.${view3d.comparison.floats ? ' It floats, with your floor as the water, so its underwater part is hidden.' : ''}</p>
-      <p>A big open space works best. Watch where you walk.</p>
+      ${ship ? `<p>It will stand ${formatBig(RANGES.quay, store.units)} in front of you, as if you were on a quay, with your floor as the water. It covers walls and furniture, because the phone cannot see what is nearer.</p>
+      <p>You will see a few cabins at a time. Turn slowly to look along it. Watch where you walk.</p>`
+    : `<p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
+        You will see one part at a time, so look up and swing your phone to see the rest.</p>
+      <p>A big open space works best. Watch where you walk.</p>`}
       <button class="wm-primary" data-do="place-anyway">Show real size</button>
       <button class="wm-quiet" data-do="close-sheet">Keep the scale model</button>`)
-    button('place-anyway').onclick = () => { real.add(item); closeSheet(); refresh() }
+    button('place-anyway').onclick = () => { if (ship) startShip(); else { real.add(item); closeSheet(); refresh() } }
   }
 
   // Shows an object where one already stands or behind the line. Otherwise it waits for a surface to stand on.
@@ -629,7 +707,7 @@ export function mountMeasure(host, options = {}) {
       else { store.undo(); return }
       refresh()
     },
-    clear: () => { look = placed = waiting = null; real.clear(); store.clear() },
+    clear: () => { look = placed = waiting = null; moving = false; real.clear(); store.clear() },
     smooth: () => {
       smooth = !smooth
       look = null
@@ -641,6 +719,9 @@ export function mountMeasure(host, options = {}) {
     'compare-previous': () => stepComparison(-1),
     'compare-list': openObjects,
     resize: resizeObject,
+    'resize-ship': resizeObject,
+    'ship-move': () => { moving = !moving },
+    'ship-more': shipSheet,
     'compare-all': openObjects,
     'compare-off': () => { chosen = 'off'; waiting = null; closeSheet(); refreshComparison() },
     capture: takePicture,

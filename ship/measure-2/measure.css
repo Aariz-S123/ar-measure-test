@@ -96,3 +96,22 @@
 .wm-is-level { background: #1f7a3a }
 .wm-is-level .wm-horizon, .wm-is-level .wm-bubble { background: #2c9c4c }
 .wm-level-value { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 84px; font-weight: 300; font-variant-numeric: tabular-nums; text-align: center }
+
+/* Beside a ship at real size: one line of text on top, one row of buttons below, nothing over the waterline. */
+.wm-inspect :is(.wm-chips, .wm-compare, .wm-controls, .wm-tabs, [data-do=history]) { visibility: hidden }
+.wm-inspect .wm-hint { top: calc(env(safe-area-inset-top, 0px) + 118px) }
+.wm-ship { position: absolute; inset: 0; pointer-events: none }
+.wm-ship-name { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 14px); left: 16px; max-width: calc(100% - 118px); height: 44px; padding: 0 14px !important; border-radius: 13px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); display: flex; align-items: center; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.wm-profile { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 66px); left: 16px; width: 164px; height: 36px; padding: 6px 12px; border-radius: 11px; background: var(--glass) }
+.wm-profile svg { display: block; fill: rgba(255, 255, 255, .55) }
+.wm-profile > div { position: relative }
+.wm-profile i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff }
+.wm-profile .wm-profile-you { top: 50%; bottom: auto; width: 8px; height: 8px; margin: 1px 0 0 -4px; border-radius: 50%; background: #ffd60a }
+.wm-ship-far { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 66px); left: 188px; right: 16px; font-size: 13px; line-height: 18px; text-shadow: 0 1px 3px #000 }
+.wm-ship-row { position: absolute; left: 50%; bottom: calc(var(--bottom) + 14px); transform: translateX(-50%); width: min(100% - 40px, 380px); display: flex; gap: 8px }
+.wm .wm-ship-row button { flex: 1; min-height: 50px; border-radius: 14px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); font-weight: 500 }
+.wm .wm-ship-row [data-do=ship-more] { flex: 0 0 60px; letter-spacing: .06em }
+.wm .wm-ship-row [aria-pressed=true] { background: #fff; color: #1c1c1e }
+.wm-report { margin: 0; padding: 12px; border-radius: 12px; background: #111113; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; user-select: text; -webkit-user-select: text }
+.wm .wm-segmented [data-pick] { min-height: 44px; line-height: 1.25; padding: 4px 2px }
+@media (max-height: 430px) { .wm-ship-row { bottom: calc(var(--bottom) + 6px) } .wm .wm-ship-row button { min-height: 46px } }
