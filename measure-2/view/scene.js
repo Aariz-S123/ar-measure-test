@@ -146,6 +146,7 @@ export class MeasureScene {
       tan: [1 / camera.projectionMatrix.elements[0], 1 / zoom], // half the view, as tangents
       width,
       height,
+      pixels: height * Math.min(globalThis.devicePixelRatio || 1, 3),
       // The point shown at a screen position, 1 unit in front of the camera.
       at: (x, y) => new Vector3(
         ((x / width) * 2 - 1 + camera.projectionMatrix.elements[8]) / camera.projectionMatrix.elements[0],

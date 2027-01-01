@@ -119,19 +119,6 @@ export function fitWhole(size, distance, tan, turn, fill = 0.82) {
   return 1 / (Math.ceil(n / step - 1e-9) * step)
 }
 
-// Stands a very long object at real size so the part near its front is straight ahead and the rest runs away
-// from the viewer, as it would beside a real one. The viewer always stays outside it.
-//   at: the chosen spot, clear: metres kept between the viewer and its side, part: how far forward of its
-//   middle the part ahead is, as a share of its length
-export function standAlong({ at, eye, size, turn, scale = 1, clear = 2, part = 0.1 }) {
-  const x = at[0] - eye[0], z = at[2] - eye[2], far = Math.hypot(x, z)
-  const back = far > 1e-6 ? [x / far, 0, z / far] : [0, 0, -1], right = [-back[2], 0, back[0]]
-  const ahead = Math.max(far, clear / scale / Math.cos(turn)), along = size[0] * part, half = size[2] / 2
-  const across = along * Math.cos(turn) - half * Math.sin(turn), near = along * Math.sin(turn) + half * Math.cos(turn)
-  const position = at.map((v, i) => (i === 1 ? v : eye[i] + back[i] * (ahead + near) - right[i] * across))
-  return { position, back: back.map((v, i) => v * Math.cos(turn) + right[i] * Math.sin(turn)) }
-}
-
 // Ignores small tracking corrections and glides through larger ones, so a placed object never trembles.
 export class Steady {
   constructor(still = 0.015) { this.still = still; this.held = null; this.moving = false }
