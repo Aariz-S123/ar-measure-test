@@ -61,59 +61,69 @@ export function distanceTo({ position, back, size, eye }) {
   return Math.hypot(Math.max(0, side - size[0] / 2), Math.max(0, depth - size[2] / 2))
 }
 
-// Learns the floor or grass height, and whether there are walls, from the surfaces seen so far.
+// Only level surfaces below the phone count. ARKit also reports ceilings as level.
+export const canStand = ({ position, normal }, eye, scale = 1) => normal[1] > 0.9 && position[1] < eye[1] - 0.25 / scale
+
+// Learns level surfaces, and whether there are walls, from what the phone has found so far.
 export class Ground {
   constructor() { this.heights = new Map(); this.walls = 0 }
 
-  add({ position, normal }) {
+  add({ position, normal }, eye = [0, Infinity, 0], scale = 1) {
     if (Math.abs(normal[1]) < 0.3) this.walls++
-    if (normal[1] < 0.9) return
+    if (!canStand({ position, normal }, eye, scale)) return
     const key = Math.round(position[1] / 0.05)
-    const at = this.heights.get(key) || { count: 0, sum: 0 }
+    const at = this.heights.get(key) || { count: 0, sum: 0, spots: new Map() }
     at.count++
     at.sum += position[1]
+    at.spots.set([Math.round(position[0] * 4), Math.round(position[2] * 4)].join(), position)
     this.heights.set(key, at)
   }
 
+  get levels() { return [...this.heights.values()].filter((h) => h.count >= 8).map((h) => ({ y: h.sum / h.count, spots: h.spots })) }
+
   // The lowest level surface seen for a few frames, or null.
-  get level() {
-    const keys = [...this.heights].filter(([, h]) => h.count >= 8).map(([k]) => k)
-    if (!keys.length) return null
-    const { count, sum } = this.heights.get(Math.min(...keys))
-    return sum / count
+  get level() { return this.levels.reduce((low, h) => (low === null || h.y < low ? h.y : low), null) }
+
+  // Where a ray meets a known surface, within reach metres of where that surface was seen. Otherwise null.
+  under({ origin, direction }, scale = 1, reach = 1) {
+    if (direction[1] > -0.02) return null
+    for (const { y, spots } of this.levels.sort((a, b) => b.y - a.y)) {
+      const t = (y - origin[1]) / direction[1]
+      if (t <= 0) continue
+      const position = [origin[0] + direction[0] * t, y, origin[2] + direction[2] * t]
+      if ([...spots.values()].some((p) => Math.hypot(p[0] - position[0], p[2] - position[2]) * scale < reach)) return { position, normal: [0, 1, 0] }
+    }
+    return null
   }
 
   get indoors() { return this.walls >= 8 }
 }
 
-const EYE_HEIGHT = 1.4 // of a held phone, used only until a real surface is found
-
-// Where a tap lands. Always gives a spot, so placing never has to wait for a surface.
-//   origin, direction: the tapped ray. current: the surface under the reticle, if any.
-//   floor: the known ground height, or null. far: the most metres away it may land.
-// Returns { position, normal, level, exact } where level is the height used, or null for a raised surface.
-export function tapSpot({ origin, direction, current = null, floor = null, scale = 1, far = 15 }) {
-  const sideways = Math.hypot(direction[0], direction[2])
-  const at = (level) => {
-    const t = (level - origin[1]) / direction[1]
-    return direction[1] < -0.02 && t > 0 ? t * sideways : Infinity
-  }
-  const spot = (d, level) => {
-    const k = sideways > 1e-6 ? d / sideways : 0
-    return [origin[0] + direction[0] * k, level, origin[2] + direction[2] * k]
-  }
-  const normal = [0, 1, 0]
-  if (current?.normal[1] > 0.9) {
-    // A table, step or floor: trust it close to where it was seen.
-    const level = current.position[1], d = at(level)
-    if (d < Infinity) {
-      const position = spot(d, level)
-      if (Math.hypot(position[0] - current.position[0], position[2] - current.position[2]) * scale < 1) return { position, normal, level: null, exact: true }
-    }
-  }
-  const level = floor ?? origin[1] - EYE_HEIGHT / scale
-  let most = far / scale
-  // Do not land behind a wall.
-  if (current && Math.abs(current.normal[1]) < 0.3) most = Math.min(most, Math.hypot(current.position[0] - origin[0], current.position[2] - origin[2]))
-  return { position: spot(Math.min(at(level), most), level), normal, level, exact: floor !== null }
+// A scale-model ratio (1:20, 1:400...) that shows the whole object comfortably from this distance.
+//   size: [x, y, z], distance: both in metres. tan: half the view as [across, up] tangents.
+export function fitRatio(size, distance, tan) {
+  const d = Math.max(0.5, Math.min(2.5, distance))
+  const across = Math.min(1.2, 2 * d * tan[0] * 0.82), up = Math.min(1.2, 2 * d * tan[1] * 0.42)
+  const n = Math.max(1, (size[0] * 0.9 + size[2] * 0.44) / across, size[1] / up)
+  const ten = 10 ** Math.floor(Math.log10(n))
+  return 1 / ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * ten >= n - 1e-9) * ten)
 }
+
+// Ignores small tracking corrections and glides through larger ones, so a placed object never trembles.
+export class Steady {
+  constructor(still = 0.015) { this.still = still; this.held = null; this.moving = false }
+
+  reset(to) { this.held = [...to]; this.moving = false }
+
+  update(target, seconds = 1 / 60) {
+    if (!this.held) this.reset(target)
+    const gap = Math.hypot(...target.map((v, i) => v - this.held[i]))
+    if (gap > this.still) this.moving = true
+    if (gap < this.still * 0.1) this.moving = false
+    const k = this.moving ? 1 - Math.exp(-4 * seconds) : 0
+    this.held = this.held.map((v, i) => v + (target[i] - v) * k)
+    return this.held
+  }
+}
+
+export const ease = (t) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k) }

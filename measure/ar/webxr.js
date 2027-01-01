@@ -38,7 +38,7 @@ export function createWebXRBackend(config) {
       stopping = false
       session = await navigator.xr.requestSession('immersive-ar', {
         requiredFeatures: ['local', 'hit-test'],
-        optionalFeatures: ['dom-overlay', 'anchors'],
+        optionalFeatures: ['dom-overlay', 'anchors', 'light-estimation'],
         domOverlay: { root },
       })
       // The 3D canvas must sit beside the overlay, not inside it.
@@ -71,6 +71,20 @@ export function createWebXRBackend(config) {
 
       let found = false, firstPose = 0
       const wanted = [] // anchors can only be made while a frame is active
+      const taps = [] // looks through one spot on the screen, answered by the platform's own surfaces
+      let light = null, frames = 0
+      const readHit = (result) => {
+        const at = result?.getPose(space)
+        if (!at) return null
+        matrix.fromArray(at.transform.matrix).decompose(position, rotation, scale)
+        return { position: position.toArray(), normal: new Vector3(0, 1, 0).applyQuaternion(rotation).toArray(), createAnchor }
+      }
+      // direction is seen from the camera: x right, y up, -z ahead. Gives every surface there, nearest first.
+      const pickAt = async ([x, y, z]) => {
+        const ray = new XRRay({ x: 0, y: 0, z: 0, w: 1 }, { x, y, z, w: 0 })
+        const from = await session.requestHitTestSource({ space: viewer, offsetRay: ray })
+        return new Promise((resolve) => taps.push({ from, resolve, left: 12 }))
+      }
       const createAnchor = ([x, y, z]) => new Promise((resolve, reject) => wanted.push({ x, y, z, resolve, reject }))
       renderer.setAnimationLoop((time, xrFrame) => {
         const pose = xrFrame?.getViewerPose(space)
@@ -81,22 +95,23 @@ export function createWebXRBackend(config) {
         }
         const { position: p, orientation: q } = pose.transform
         firstPose ||= time
+        for (const tap of [...taps]) {
+          const hits = xrFrame.getHitTestResults(tap.from).map(readHit).filter(Boolean)
+          if (!hits.length && --tap.left > 0) continue
+          taps.splice(taps.indexOf(tap), 1)
+          tap.from.cancel()
+          tap.resolve(hits)
+        }
+        // Variant Launch gives ARKit's brightness, where 1 is a normally lit room. It has no direction or colour.
+        if (frames++ % 15 === 0) {
+          try { xrFrame.getGlobalLightEstimate?.()?.then((l) => { if (l?.indirectIrradiance > 0) light = l.indirectIrradiance }, () => {}) } catch { /* not offered here */ }
+        }
         let hit = null
-        const result = xrFrame.getHitTestResults(source)[0]
-        const hitPose = result?.getPose(space)
-        if (hitPose) {
-          matrix.fromArray(hitPose.transform.matrix).decompose(position, rotation, scale)
-          const normal = new Vector3(0, 1, 0).applyQuaternion(rotation)
-          const distance = position.distanceTo(p)
-          if (distance >= config.minRange && distance <= config.maxRange) {
-            found = true
-            hit = {
-              position: position.toArray(),
-              normal: normal.toArray(),
-              distance,
-              createAnchor,
-            }
-          }
+        const first = readHit(xrFrame.getHitTestResults(source)[0])
+        const distance = first && position.distanceTo(p)
+        if (first && distance >= config.minRange && distance <= config.maxRange) {
+          found = true
+          hit = { ...first, distance }
         }
         onFrame({
           time: performance.now(),
@@ -106,6 +121,8 @@ export function createWebXRBackend(config) {
           quaternion: [q.x, q.y, q.z, q.w],
           projection: pose.views[0].projectionMatrix,
           findHit: () => hit,
+          pickAt,
+          light,
           createAnchor,
           // Follows an anchor as ARCore/ARKit refines its map.
           resolveAnchor: (anchor) => {

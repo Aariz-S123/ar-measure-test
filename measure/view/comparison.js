@@ -1,12 +1,14 @@
-// Stands one 3D object, at true size, on the ground behind the newest measurement or at a chosen spot.
+// Stands one 3D object behind the newest measurement or at a chosen spot: at true size, or as an exact scale
+// model when it is too big to see whole.
 import { Box3, BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { boxSize, scaleFor } from '../core/catalogue.js'
-import { distanceTo, isBig, standBehind } from '../core/compare.js'
+import { distanceTo, ease, fitRatio, isBig, needsWarning, standBehind, Steady } from '../core/compare.js'
 import { Pill, PILL_HEIGHT } from './pill.js'
 
 const DRAW_RANGE = 45 // the 3D view stops at 100 m
 const HINT_TIME = 7000
+const MOVE_TIME = 300 // ms to glide to a new spot
 const KEEP = 3 // models held in memory
 
 export class ComparisonView {
@@ -17,8 +19,10 @@ export class ComparisonView {
     this.models = new Map() // file -> { object, size }, oldest use first
     this.box = makeBox()
     this.holder = new Group()
-    this.label = new Pill()
+    this.label = new Pill({ fill: 'rgba(38,38,40,.72)', ink: '#fff' })
     this.label.sprite.renderOrder = 8
+    this.steady = new Steady()
+    this.slip = { x: 0, y: 0 } // how far the label is pushed to stay on screen
     parent.add(this.holder, this.label.sprite)
     this.hide()
   }
@@ -43,15 +47,14 @@ export class ComparisonView {
     this.loader.load(this.files + file, ({ scene }) => {
       const body = scene.getObjectByName('model')
       entry.size = new Box3().setFromObject(body).getSize(new Vector3()).toArray()
+      entry.size[2] = body.userData.width ?? entry.size[2] // without mirrors
       scene.traverse((m) => {
         if (!m.isMesh) return
         m.frustumCulled = false
-        m.material.toneMapped = false
-        m.renderOrder = m.name === 'shadow' ? 2 : 1
-        m.material.depthWrite = m.name !== 'shadow'
+        const shadow = m.name === 'shadow'
+        m.renderOrder = shadow ? 2 : 1
+        m.material.toneMapped = m.material.depthWrite = !shadow
       })
-      // The phone cannot tell which real things stand in front, so nothing in the scene hides it.
-      body.onBeforeRender = (renderer) => renderer.clearDepth()
       entry.object = scene
       if (this.disposed || entry.dropped) this.free(entry)
     }, undefined, (error) => {
@@ -63,7 +66,8 @@ export class ComparisonView {
   }
 
   // segment: the measured line. placed: a spot chosen by the user, which wins over the line.
-  update({ item, segment, placed, store, view, ground }) {
+  // real: show a big object at real size instead of as a scale model.
+  update({ item, real, segment, placed, store, view, ground }) {
     const home = placed || segment
     if (!item || !home) { this.loading = this.failed = false; this.hide(); return }
     const model = this.load(item), ready = !!model.object
@@ -71,62 +75,99 @@ export class ComparisonView {
     this.failed = !!model.failed
     // A box of the real size stands in until the model is here.
     const stretch = ready ? scaleFor(item, model.size) : boxSize(item)
-    const real = ready ? model.size.map((v, i) => v * stretch[i]) : stretch
+    const full = ready ? model.size.map((v, i) => v * stretch[i]) : stretch // metres
+    const now = performance.now(), scale = store.scale, eye = view.position.toArray()
     const start = placed ? placed.position : segment.a.position
-    const size = real.map((v) => v / store.scale)
-    const eye = view.position.toArray()
-    const key = [item.id, home.id, store.scale, ready].join()
+    const key = [item.id, home.id, scale, ready, real].join()
     if (key !== this.key) {
-      this.key = key
-      if (this.shown !== item.id + home.id) this.since = performance.now()
-      this.shown = item.id + home.id
-      const spot = standBehind({
-        a: start, b: placed ? null : segment.b.position, eye, size, scale: store.scale,
-      })
+      const before = this.shown?.startsWith(`${item.id} `) && this.pose
+      const shown = `${item.id} ${home.id} ${real}`
+      if (this.shown !== shown) this.since = now
+      const height = (eye[1] - start[1]) * scale, away = Math.hypot(...start.map((v, i) => v - eye[i])) * scale
+      const raised = !!placed && height < 0.9 // a table, not the floor
+      const shrink = !real && (needsWarning(item, ground.indoors) || (raised && Math.max(...full) > 1))
+      if (!shrink) this.ratio = 1
+      else if (!before || !(this.ratio < 1) || !this.wasReady) this.ratio = fitRatio(full, away, view.tan)
+      this.size = full.map((v) => (v * this.ratio) / scale)
+      const spot = standBehind({ a: start, b: placed ? null : segment.b.position, eye, size: this.size, scale })
       // Kept relative to the anchored point, so it follows when AR tracking corrects the point.
       this.offset = spot.position.map((v, i) => v - start[i])
       this.back = spot.back
-      this.y = null
+      if (placed?.auto && !shrink && !raised && !isBig(this.size, scale)) {
+        // First look: far enough back along the floor to see all of it.
+        const level = Math.hypot(start[0] - eye[0], start[2] - eye[2])
+        const need = Math.min(4 / scale, Math.max(this.size[0] / (1.7 * view.tan[0]), this.size[1] / (1.1 * view.tan[1])))
+        this.offset = this.back.map((v) => v * Math.max(0, need - level))
+      }
+      // A scale model is turned a little, to show its front as well as its side.
+      const yaw = Math.atan2(-this.back[0], -this.back[2]) - (this.ratio < 1 && placed ? 0.45 : 0)
+      this.key = key
+      this.shown = shown
+      this.wasReady = ready
+      this.target = { yaw, unit: this.ratio / scale }
+      // Glide from the old spot. A new object grows into place instead.
+      this.from = before ? { ...this.pose, position: this.pose.position.clone() } : null
+      if (!before || this.from) this.moved = now
+      this.steady.held = null
       this.holder.clear()
       const object = ready ? model.object : this.box
       object.scale.fromArray(stretch)
       this.holder.add(object)
     }
-    // Stand on the chosen surface, or else on the lowest ground found so far.
+    const size = this.size
+    // Stand on the chosen surface. Behind a line, a scale model shares the line's surface and a
+    // full-size object uses the lowest ground found so far.
     const lowest = placed ? start[1] : Math.min(start[1], segment.b.position[1])
-    const floor = placed?.normal[1] > 0.9 ? start[1] : Math.min(lowest, ground.level ?? lowest)
-    this.y = this.y === null ? floor : this.y + (floor - this.y) * 0.15
-    const position = [start[0] + this.offset[0], this.y, start[2] + this.offset[2]]
+    const level = placed || (this.ratio < 1 && segment.a.normal[1] > 0.9) ? lowest : Math.min(lowest, ground.level ?? lowest)
+    const position = this.steady.update([start[0] + this.offset[0], level, start[2] + this.offset[2]], Math.min(0.1, (now - (this.last || now)) / 1000))
+    this.last = now
+
+    const t = ease((now - this.moved) / MOVE_TIME), place = new Vector3().fromArray(position)
+    let { yaw, unit } = this.target
+    if (this.from) {
+      place.lerpVectors(this.from.position, place, t)
+      const turn = Math.atan2(Math.sin(yaw - this.from.yaw), Math.cos(yaw - this.from.yaw))
+      yaw = this.from.yaw + turn * t
+      unit = this.from.unit * (unit / this.from.unit) ** t
+    } else unit *= 0.75 + 0.25 * t
+    this.pose = { position: place, yaw, unit }
 
     // Far things are drawn nearer and smaller by the same factor, which looks identical.
-    const place = new Vector3().fromArray(position)
     const reach = place.distanceTo(view.position) + Math.hypot(...size)
     const k = Math.min(1, DRAW_RANGE / reach)
     this.holder.position.copy(place).sub(view.position).multiplyScalar(k).add(view.position)
-    this.holder.scale.setScalar(k / store.scale)
-    this.holder.rotation.y = Math.atan2(-this.back[0], -this.back[2])
+    this.holder.scale.setScalar(k * unit)
+    this.holder.rotation.y = yaw
     this.holder.visible = true
 
     const range = distanceTo({ position, back: this.back, size, eye })
-    this.updateLabel(item, place.setY(this.y + size[1]), view)
-    const up = Math.max(this.y + size[1] - eye[1], eye[1] - this.y)
-    const cropped = size[0] > 2 * range * view.tan[0] || up > range * view.tan[1]
+    const big = needsWarning(item, ground.indoors)
+    const text = this.ratio < 1 ? `${item.name} · 1:${+(1 / this.ratio).toPrecision(3)}` : big ? `${item.name} · real size` : item.name
+    this.updateLabel(text, new Vector3(place.x, place.y + (full[1] * unit), place.z), view)
+    const up = Math.max(position[1] + size[1] - eye[1], eye[1] - position[1])
+    const cropped = this.ratio === 1 && (size[0] > 2 * range * view.tan[0] || up > range * view.tan[1])
     const name = item.generic ? item.name.toLowerCase() : item.name
-    this.hint = !cropped || performance.now() - this.since > HINT_TIME ? ''
-      : isBig(size.map((v) => v / 2.5), store.scale) ? `Swing your phone to see the whole ${name}`
+    this.hint = !cropped || now - this.since > HINT_TIME ? ''
+      : isBig(size.map((v) => v / 2.5), scale) ? `Swing your phone to see the whole ${name}`
         : `Step back to see the whole ${name}`
   }
 
-  // Floats above the object, or at the edge of the screen when its top is out of view.
-  updateLabel(item, top, view) {
+  // Fixed just above the object. When that is off screen it slides to the nearest edge and back.
+  updateLabel(text, top, view) {
     const sprite = this.label.sprite, at = view.project(top)
-    sprite.visible = !!at && at.x > -0.3 * view.width && at.x < 1.3 * view.width
-    if (!sprite.visible) return
-    this.label.setText(item.name)
+    const near = !!at && at.x > -0.3 * view.width && at.x < 1.3 * view.width
+    const material = sprite.material, fresh = !sprite.visible
+    material.opacity = fresh ? 0 : material.opacity + ((near ? 1 : 0) - material.opacity) * 0.2
+    sprite.visible = near || material.opacity > 0.02
+    if (!at) return
+    this.label.setText(text)
     const half = this.label.width / 2 + 8
-    const x = Math.max(half, Math.min(view.width - half, at.x))
-    const y = Math.max(168, Math.min(view.height - 330, at.y - 22))
-    sprite.position.copy(view.at(x, y))
+    const x = Math.max(half, Math.min(view.width - half, at.x)) - at.x
+    const y = Math.max(168, Math.min(view.height - 330, at.y - 24)) - at.y
+    const k = fresh ? 1 : 0.15
+    this.slip.x += (x - this.slip.x) * k
+    this.slip.y += (y - this.slip.y) * k
+    sprite.position.copy(view.at(at.x + this.slip.x, at.y + this.slip.y))
     const px = view.metersPerPixel(sprite.position)
     sprite.scale.set(this.label.width * px, PILL_HEIGHT * px, 1)
   }
@@ -134,6 +175,8 @@ export class ComparisonView {
   hide() {
     this.holder.visible = this.label.sprite.visible = false
     this.key = this.shown = this.hint = ''
+    this.ratio = 1
+    this.pose = null
   }
 
   free({ object }) {

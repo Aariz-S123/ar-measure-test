@@ -2,12 +2,13 @@
 //   import { mountMeasure } from './measure/index.js'
 //   const measure = mountMeasure(element, { units: 'metric', onMeasure: ({ meters }) => {} })
 //   measure.destroy()
-import { PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { DirectionalLight, NeutralToneMapping, PerspectiveCamera, PMREMGenerator, Scene, Vector3, WebGLRenderer } from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
 import { steadyPoint } from './core/planes.js'
-import { closestItem, compareText, formatBig, Ground, needsWarning, tapSpot } from './core/compare.js'
+import { canStand, closestItem, compareText, formatBig, Ground, needsWarning } from './core/compare.js'
 import { allAssets } from './core/catalogue.js'
 import { buildIndex, search } from './core/search.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
@@ -28,6 +29,7 @@ const TEMPLATE = `
     <div class="wm-chips">
       <button class="wm-chip" data-do="smooth" aria-pressed="false">Screen or glass</button>
       <button class="wm-chip" data-do="compare-all">Objects</button>
+      <button class="wm-chip" data-do="resize" hidden></button>
     </div>
     <div class="wm-compare" hidden>
       <button data-do="compare-previous" aria-label="Previous comparison">‹</button>
@@ -83,6 +85,15 @@ export function mountMeasure(host, options = {}) {
   const camera = new PerspectiveCamera(60, 1, 0.01, 100)
   camera.matrixAutoUpdate = false
   scene.add(camera)
+  // Light for the 3D objects: a neutral room to reflect, and one soft lamp from above. Nothing else is lit.
+  renderer.toneMapping = NeutralToneMapping
+  const studio = new PMREMGenerator(renderer), room = studio.fromScene(new RoomEnvironment(), 0.03)
+  studio.dispose()
+  scene.environment = room.texture
+  const lamp = new DirectionalLight('#fff6ea', 1)
+  lamp.position.set(-3, 8, 5)
+  scene.add(lamp)
+  let glow = 1 // how bright the real room is, where 1 is normal
   const view3d = new MeasureScene(scene, config)
 
   const store = new MeasureStore({
@@ -94,9 +105,11 @@ export function mountMeasure(host, options = {}) {
   let samples = [], status = 'initializing', lastHitTime = 0
   let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
   let chosen = null // the comparison item; null until the first measurement, 'off' when hidden
-  let placed = null // a spot chosen for the comparison: { id, position, normal, anchor?, ray?, level?, after }
+  let placed = null // a spot chosen for the comparison: { id, position, normal, anchor?, auto, after }
   let ground = new Ground()
-  const allowed = new Set() // objects already shown, or confirmed after the warning
+  const real = new Set() // big objects the user asked to see at real size
+  let waiting = null, seen = 0 // an object to place as soon as the phone finds somewhere to stand it
+  let pick = null, lastTap = 0
   let reference = null, askedScale = false // the known object being marked to set the scale
   let capture = null, stopLevel = null, toastUntil = 0, imageUrl = ''
 
@@ -133,11 +146,18 @@ export function mountMeasure(host, options = {}) {
       ? { origin: [...frame.position], direction: new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray() } : null
     pin = frame.createAnchor
     updateHit(frame, view)
-    settle()
+    pick = frame.pickAt
+    if (waiting && current && canStand(current, frame.position, store.scale)) {
+      if (++seen > 6) placeAt(current, true)
+    } else seen = 0
+    glow += ((frame.light ? Math.max(0.35, Math.min(1.5, frame.light ** 0.7)) : 1) - glow) * 0.05
+    scene.environmentIntensity = 0.6 * glow
+    lamp.intensity = 1.3 * glow
 
     const shot = capture
     capture = null
-    view3d.update({ store, hit: current, view, showReticle: !shot, comparison: { item: comparing() && allowed.has(chosen) ? chosen : null, placed, ground } })
+    view3d.update({ store, hit: current, view, showReticle: !shot, quiet: !!placed && comparing() && chosen !== 'off', comparison: { item: comparing() && chosen !== 'off' ? chosen : null, real: real.has(chosen), placed, ground } })
+    showResize()
     renderer.render(scene, camera)
     if (shot) shot()
     updateHints(frame.time)
@@ -151,7 +171,7 @@ export function mountMeasure(host, options = {}) {
       return
     }
     lastHitTime = frame.time
-    ground.add(found)
+    ground.add(found, frame.position, store.scale)
     samples.push({ time: frame.time, hit: found })
     samples = samples.filter((s) => frame.time - s.time < 400)
 
@@ -190,6 +210,7 @@ export function mountMeasure(host, options = {}) {
       : status === 'limited' ? 'Tracking is weak. Slow down and aim at a detailed area'
         : look ? (far ? 'Aim at the same spot again and tap +' : 'Step sideways, still facing the same spot')
         : smooth ? 'Aim at an exact spot, like a corner, and tap +'
+        : waiting ? `Point at the floor or a table to place the ${waiting.generic ? waiting.name.toLowerCase() : waiting.name}`
         : noSurface && !comparing() ? 'No surface found. Move slowly, or aim at a corner and tap +'
           : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`)
             : view3d.comparison.failed ? 'That 3D model did not load. Check your internet'
@@ -205,8 +226,8 @@ export function mountMeasure(host, options = {}) {
   }
 
   function refresh() {
-    button('clear').disabled = store.isEmpty && !placed
-    button('undo').disabled = store.isEmpty && !look && !placed
+    button('clear').disabled = store.isEmpty && !placed && !waiting
+    button('undo').disabled = store.isEmpty && !look && !placed && !waiting
     refreshComparison()
   }
 
@@ -220,17 +241,27 @@ export function mountMeasure(host, options = {}) {
     const meters = segment && store.length(segment.a, segment.b)
     chosen ??= segment ? closestItem(items, meters) : items[0]
     const off = chosen === 'off'
-    if (!off && !needsWarning(chosen, ground.indoors)) allowed.add(chosen)
-    const waiting = !off && !allowed.has(chosen)
-    $('.wm-compare').classList.toggle('wm-waiting', waiting)
     $('.wm-compare b').textContent = off ? 'Compare' : `${chosen.name}, ${formatBig(chosen.value, store.units)}`
-    $('.wm-compare span').textContent = off ? 'Show something famous here' : waiting ? 'Very big. Tap to place it' : segment ? compareText(chosen, meters) : 'Tap the ground to move it'
+    $('.wm-compare span').textContent = off ? 'Show something famous here' : segment ? compareText(chosen, meters) : 'Tap the floor or a table to move it'
+  }
+
+  // Big objects start as a scale model. This chip switches to real size and back.
+  function showResize() {
+    const chip = button('resize'), isReal = real.has(chosen), text = isReal ? 'Fit to view' : 'Real size'
+    chip.hidden = !(comparing() && chosen !== 'off' && (isReal || view3d.comparison.ratio < 1))
+    if (chip.textContent !== text) chip.textContent = text
+  }
+
+  function resizeObject() {
+    if (real.delete(chosen)) return
+    if (needsWarning(chosen, ground.indoors)) warnFirst(chosen)
+    else real.add(chosen)
   }
 
   // Tracking restarted: old spots and floor heights mean nothing now.
   function forgetPlace() {
-    placed = null
-    allowed.clear()
+    placed = waiting = null
+    real.clear()
     ground = new Ground()
     refresh()
   }
@@ -247,61 +278,53 @@ export function mountMeasure(host, options = {}) {
     return { origin: camera.position.toArray(), direction: far.sub(camera.position).normalize().toArray() }
   }
 
-  // A tap on the camera view stands the chosen object there. It works before any surface is found.
-  function tapGround(x, y) {
+  // A tap on the camera view stands the chosen object there, but only on a level surface the phone has found.
+  async function tapGround(x, y) {
     if (!items.length || store.pending || look || smooth || reference) return
     if (!chosen || chosen === 'off') { toast('Tap Objects to choose something to place'); return }
-    const ray = rayAt(x, y)
-    if (needsWarning(chosen, ground.indoors) && !allowed.has(chosen)) warnFirst(chosen, () => placeAlong(ray))
-    else placeAlong(ray)
+    const ray = rayAt(x, y), eye = [...ray.origin], tap = lastTap = performance.now()
+    let found = null
+    try {
+      const d = new Vector3(...ray.direction).applyQuaternion(camera.quaternion.clone().invert()).toArray()
+      found = (await pick?.(d))?.find((h) => canStand(h, eye, store.scale))
+    } catch { /* this browser cannot aim a hit test, so use the surfaces seen so far */ }
+    if (tap !== lastTap || !running) return // a newer tap won
+    found ||= ground.under(ray, store.scale)
+    if (!found) { toast('No level surface there yet. Tap the floor or a table, or move the phone slowly over it', 3200); return }
+    if (placed && Math.hypot(...found.position.map((v, i) => v - placed.position[i])) * store.scale < 0.04) return
+    placeAt(found)
   }
 
-  function placeAlong(ray, far) {
-    const spot = tapSpot({ ...ray, current, floor: ground.level, scale: store.scale, far })
-    placed = { id: `${Date.now()}`, ...spot, ray: { ...ray, far }, after: store.segments.length }
-    if (spot.exact) fix(placed)
+  function placeAt(hit, auto = false) {
+    if (waiting) chosen = waiting
+    waiting = null
+    const spot = placed = { id: `${Date.now()}`, position: [...hit.position], normal: [0, 1, 0], auto, after: store.segments.length }
+    // An anchor ties it to the real world, so it follows when tracking corrects itself.
+    pin?.(spot.position)?.then((a) => { spot.anchor = a }, () => {})
     navigator.vibrate?.(10)
     refresh()
+    if (auto) toast('Tap the floor or a table to move it', 3500)
   }
 
-  // Ties the spot to the real world, so it follows when tracking corrects itself.
-  function fix(spot) {
-    const at = spot.position
-    pin?.(at)?.then((a) => { if (spot.position === at) spot.anchor = a }, () => {})
-  }
-
-  // The real ground was found, or found to be lower: stand on it, still under the tapped spot.
-  function settle() {
-    const floor = ground.level
-    if (!placed || placed.level === null || floor === null || (placed.exact && Math.abs(floor - placed.level) < 0.03)) return
-    Object.assign(placed, tapSpot({ ...placed.ray, floor, scale: store.scale }), { anchor: null })
-    fix(placed)
-  }
-
-  function warnFirst(item, then = refresh) {
+  function warnFirst(item) {
     const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`
     openSheet(`<h2>${escape(item.name)} is ${size}</h2>
       <p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
         You will see one part at a time, so look up and swing your phone to see the rest.</p>
       <p>A big open space works best. Watch where you walk.</p>
-      <button class="wm-primary" data-do="place-anyway">Place it anyway</button>
-      <button class="wm-quiet" data-do="compare-all">Choose something else</button>
-      <button class="wm-quiet" data-do="close-sheet">Cancel</button>`)
-    button('place-anyway').onclick = () => { allowed.add(item); closeSheet(); then(); refresh() }
+      <button class="wm-primary" data-do="place-anyway">Show real size</button>
+      <button class="wm-quiet" data-do="close-sheet">Keep the scale model</button>`)
+    button('place-anyway').onclick = () => { real.add(item); closeSheet(); refresh() }
   }
 
-  // Shows an object right away: where one already stands, behind the line, or on the ground ahead.
+  // Shows an object where one already stands or behind the line. Otherwise it waits for a surface to stand on.
   function choose(item) {
-    const show = () => {
-      if (placed || store.segments.length) return
-      placeAlong(rayAt(root.clientWidth / 2, root.clientHeight / 2), 4)
-      toast('Tap the ground to move it', 4000)
-    }
     chosen = item
+    smooth = false
+    button('smooth').setAttribute('aria-pressed', false)
     closeSheet()
-    refreshComparison()
-    if (needsWarning(item, ground.indoors) && !allowed.has(item)) warnFirst(item, show)
-    else { show(); refresh() }
+    if (!placed && !store.segments.length) { waiting = item; seen = 0 }
+    refresh()
   }
 
   function objectRow(item) {
@@ -595,11 +618,12 @@ export function mountMeasure(host, options = {}) {
     add: addPoint,
     undo: () => {
       if (look) look = null
+      else if (waiting) waiting = null
       else if (placed && !store.pending && store.segments.length <= placed.after) placed = null
       else { store.undo(); return }
       refresh()
     },
-    clear: () => { look = placed = null; allowed.clear(); store.clear() },
+    clear: () => { look = placed = waiting = null; real.clear(); store.clear() },
     smooth: () => {
       smooth = !smooth
       look = null
@@ -609,7 +633,8 @@ export function mountMeasure(host, options = {}) {
     },
     'compare-next': () => stepComparison(1),
     'compare-previous': () => stepComparison(-1),
-    'compare-list': () => (button('compare-list').closest('.wm-waiting') ? warnFirst(chosen) : openObjects()),
+    'compare-list': openObjects,
+    resize: resizeObject,
     'compare-all': openObjects,
     'compare-off': () => { chosen = 'off'; closeSheet(); refreshComparison() },
     capture: takePicture,
@@ -630,11 +655,12 @@ export function mountMeasure(host, options = {}) {
       const x = e.clientX - box.left, y = e.clientY - box.top
       const id = view3d.segmentAt(x, y)
       if (id) openSegment(id)
-      else if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 12) tapGround(x, y)
+      else if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 10 && !pressed.many
+        && performance.now() - pressed.at < 600 && performance.now() - lastTap > 400) tapGround(x, y)
     }
   })
-  let pressed = { x: 0, y: 0 } // tells a tap from a drag
-  root.addEventListener('pointerdown', (e) => { pressed = { x: e.clientX, y: e.clientY } })
+  let pressed = { x: 0, y: 0, at: 0 } // tells one short, still tap from a drag, a long press or a brush
+  root.addEventListener('pointerdown', (e) => { pressed = { x: e.clientX, y: e.clientY, at: performance.now(), many: !e.isPrimary } })
   // Keep the object search above the phone's keyboard.
   const screen = window.visualViewport
   const fitKeyboard = () => root.style.setProperty('--keyboard', `${Math.max(0, Math.round(innerHeight - screen.height - screen.offsetTop))}px`)
@@ -656,6 +682,7 @@ export function mountMeasure(host, options = {}) {
       screen?.removeEventListener('resize', fitKeyboard)
       URL.revokeObjectURL(imageUrl)
       view3d.dispose()
+      room.dispose()
       renderer.dispose()
       root.remove()
     },

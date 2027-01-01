@@ -119,6 +119,7 @@ export class MeasureScene {
     this.dots = []
     this.live = null
     this.comparison = new ComparisonView(this.group, config.comparisonFiles)
+    this.dim = 1
     this.dotGeometry = new SphereGeometry(1, 20, 14)
     this.dotMaterial = new MeshBasicMaterial(overlay())
 
@@ -160,7 +161,8 @@ export class MeasureScene {
   }
 
   // hit is the smoothed surface point under the reticle (or null).
-  update({ store, hit, view, showReticle, comparison }) {
+  update({ store, hit, view, showReticle, quiet, comparison }) {
+    this.dim = quiet ? 0.12 : 1 // step back while the user looks at an object
     const vec = (p) => new Vector3().fromArray(p)
     const { units, scale } = store
     this.comparison.update({ ...comparison, segment: store.segments.at(-1), store, view })
@@ -216,7 +218,7 @@ export class MeasureScene {
     }
     this.reticle.quaternion.slerp(target, 0.25)
     this.reticle.scale.setScalar(46 * view.metersPerPixel(this.reticle.position))
-    this.reticleMaterial.opacity += ((hit ? 1 : 0.4) - this.reticleMaterial.opacity) * 0.25
+    this.reticleMaterial.opacity += ((hit ? 1 : 0.4) * this.dim - this.reticleMaterial.opacity) * 0.25
   }
 
   segmentAt(x, y) {
