@@ -7,7 +7,7 @@ import { DEFAULTS } from './config.js'
 import { MeasureStore } from './core/store.js'
 import { formatExact, formatResult, INCH } from './core/units.js'
 import { steadyPoint } from './core/planes.js'
-import { closestItem, compareText, formatBig } from './core/compare.js'
+import { closestItem, compareText, formatBig, Ground } from './core/compare.js'
 import { angleBetween, crossSights, MIN_ANGLE } from './core/sight.js'
 import { chooseBackend } from './ar/index.js'
 import { MeasureScene } from './view/scene.js'
@@ -23,7 +23,11 @@ const TEMPLATE = `
       <button class="wm-chip" data-do="clear" disabled>Clear</button>
     </div>
     <p class="wm-hint" role="status" hidden></p>
-    <button class="wm-chip wm-smooth" data-do="smooth" aria-pressed="false">Screen or glass</button>
+    <div class="wm-chips">
+      <button class="wm-chip" data-do="smooth" aria-pressed="false">Screen or glass</button>
+      <button class="wm-chip" data-do="place" disabled>Place here</button>
+      <button class="wm-chip" data-do="view-mode" hidden>Fit in view</button>
+    </div>
     <div class="wm-compare" hidden>
       <button data-do="compare-previous" aria-label="Previous comparison">‹</button>
       <button class="wm-compare-main" data-do="compare-list" aria-live="polite"><b></b><span></span></button>
@@ -68,7 +72,7 @@ export function mountMeasure(host, options = {}) {
   const button = (name) => $(`[data-do="${name}"]`)
   const overlayCanvas = $('.wm-overlay'), feedCanvas = $('.wm-feed'), sheet = $('.wm-sheet')
 
-  const renderer = new WebGLRenderer({ canvas: overlayCanvas, alpha: true, antialias: true })
+  const renderer = new WebGLRenderer({ canvas: overlayCanvas, alpha: true, antialias: true, logarithmicDepthBuffer: true })
   renderer.setClearColor(0, 0)
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2))
   const scene = new Scene()
@@ -86,6 +90,8 @@ export function mountMeasure(host, options = {}) {
   let samples = [], status = 'initializing', lastHitTime = 0
   let sight = null, look = null, smooth = false, pin = null // two looks place a point where no surface is found
   let chosen = null // the comparison item; null until the first measurement, 'off' when hidden
+  let placed = null // a spot chosen for the comparison: { id, position, normal, anchor? }
+  let viewMode = null, ground = new Ground()
   let reference = null, askedScale = false // the known object being marked to set the scale
   let capture = null, stopLevel = null, toastUntil = 0, imageUrl = ''
 
@@ -110,6 +116,7 @@ export function mountMeasure(host, options = {}) {
     if (frame.resolveAnchor) {
       const points = store.segments.flatMap((s) => [s.a, s.b])
       if (store.pending) points.push(store.pending)
+      if (placed) points.push(placed)
       for (const p of points) {
         const moved = p.anchor && frame.resolveAnchor(p.anchor)
         if (moved) p.position = moved
@@ -124,7 +131,7 @@ export function mountMeasure(host, options = {}) {
 
     const shot = capture
     capture = null
-    view3d.update({ store, hit: current, view, showReticle: !shot, item: store.pending || look || reference || chosen === 'off' ? null : chosen })
+    view3d.update({ store, hit: current, view, showReticle: !shot, comparison: { item: comparing() && chosen !== 'off' ? chosen : null, placed, ground, mode: viewMode } })
     renderer.render(scene, camera)
     if (shot) shot()
     updateHints(frame.time)
@@ -138,6 +145,7 @@ export function mountMeasure(host, options = {}) {
       return
     }
     lastHitTime = frame.time
+    ground.add(found)
     samples.push({ time: frame.time, hit: found })
     samples = samples.filter((s) => frame.time - s.time < 400)
 
@@ -169,15 +177,20 @@ export function mountMeasure(host, options = {}) {
     const noSurface = !current && time - lastHitTime > 600
     const far = look && sight && angleBetween(look, sight) >= MIN_ANGLE
     button('add').disabled = look ? !far : !(current || (sight && (smooth || noSurface)))
+    button('place').disabled = !current || !!store.pending || !config.comparisons.length
+    const mode = button('view-mode'), label = view3d.comparison.fit ? 'Up close' : 'Fit in view'
+    mode.hidden = !view3d.comparison.canFit
+    if (mode.textContent !== label) mode.textContent = label
     const hint = $('.wm-hint')
     if (time < toastUntil) return
     const text = status === 'initializing' ? backend.scanHint
       : status === 'limited' ? 'Tracking is weak. Slow down and aim at a detailed area'
         : look ? (far ? 'Aim at the same spot again and tap +' : 'Step sideways, still facing the same spot')
         : smooth ? 'Aim at an exact spot, like a corner, and tap +'
-        : noSurface ? 'No surface found. Move slowly, or aim at a corner and tap +'
+        : noSurface && !comparing() ? 'No surface found. Move slowly, or aim at a corner and tap +'
           : reference ? (store.pending ? `Now mark the other end of the ${reference.name}` : `Mark one end of the ${reference.name}’s long side`)
-            : view3d.comparison.tooBig ? `Step back to see the whole ${chosen.name.toLowerCase()}` : ''
+            : view3d.comparison.failed ? 'That 3D model did not load. Check your internet'
+              : view3d.comparison.loading ? 'Loading the 3D model…' : view3d.comparison.hint
     if (hint.textContent !== text) hint.textContent = text
     hint.hidden = !text
   }
@@ -189,22 +202,32 @@ export function mountMeasure(host, options = {}) {
   }
 
   function refresh() {
-    button('clear').disabled = store.isEmpty
-    button('undo').disabled = store.isEmpty && !look
+    button('clear').disabled = store.isEmpty && !placed
+    button('undo').disabled = store.isEmpty && !look && !placed
     refreshComparison()
   }
 
   // ---------- comparisons ----------
+  const comparing = () => !store.pending && !look && !reference && (!!placed || store.segments.length > 0) && config.comparisons.length > 0
+
   function refreshComparison() {
     const segment = store.segments.at(-1), items = config.comparisons
-    const show = !!segment && !store.pending && !look && !reference && items.length > 0
-    $('.wm-compare').hidden = !show
-    if (!show) return
-    const meters = store.length(segment.a, segment.b)
-    chosen ??= closestItem(items, meters)
+    button('place').textContent = placed ? 'Move here' : 'Place here'
+    $('.wm-compare').hidden = !comparing()
+    if (!comparing()) return
+    const meters = segment && store.length(segment.a, segment.b)
+    chosen ??= segment ? closestItem(items, meters) : items[0]
     const off = chosen === 'off'
     $('.wm-compare b').textContent = off ? 'Compare' : `${chosen.name}, ${formatBig(chosen.value, store.units)}`
-    $('.wm-compare span').textContent = off ? 'Show something famous behind it' : compareText(chosen, meters)
+    $('.wm-compare span').textContent = off ? 'Show something famous here' : segment ? compareText(chosen, meters) : 'Measure something to compare it'
+  }
+
+  // Tracking restarted: old spots and floor heights mean nothing now.
+  function forgetPlace() {
+    placed = null
+    viewMode = null
+    ground = new Ground()
+    refresh()
   }
 
   function stepComparison(by) {
@@ -213,13 +236,24 @@ export function mountMeasure(host, options = {}) {
     refreshComparison()
   }
 
+  // Stands the object at the reticle, with or without a measurement.
+  function placeHere() {
+    if (!current || store.pending) return
+    const spot = placed = { id: `${Date.now()}`, position: [...current.position], normal: [...current.normal], anchor: current.anchor }
+    if (!spot.anchor) current.createAnchor?.(spot.position)?.then((a) => { spot.anchor = a }, () => {})
+    if (chosen === 'off') chosen = null
+    look = null
+    navigator.vibrate?.(10)
+    refresh()
+  }
+
   function openComparisons() {
     const items = config.comparisons
     openSheet(`<h2>Compare with</h2><ul class="wm-items">${items.map((item, i) => `<li>
-        <button data-item="${i}" aria-pressed="${item === chosen}"><img alt="" src="${escape(config.comparisonImages + item.image)}">
+        <button data-item="${i}" aria-pressed="${item === chosen}"><img alt="" src="${escape(config.comparisonFiles + item.image)}">
           <b>${escape(item.name)}</b><span>${formatBig(item.value, store.units)}${item.estimated ? ', made up' : ''}</span></button>
         <p>${escape(item.note)}. ${item.sourceUrl ? `Source: ${escape(new URL(item.sourceUrl).hostname.replace('www.', ''))}` : ''}</p></li>`).join('')}</ul>
-      <p>Objects are shown at true size. Big ones stand further away so they fit in view.</p>
+      <p>Objects always have their true size. Fit in view moves a big one further away. Up close puts it right in front of you.</p>
       <button class="wm-text" data-do="compare-off">Hide comparison</button>`)
     sheet.querySelectorAll('[data-item]').forEach((b) => {
       b.onclick = () => { chosen = items[+b.dataset.item]; closeSheet(); refreshComparison() }
@@ -439,6 +473,7 @@ export function mountMeasure(host, options = {}) {
       reference = null
       look = null
       askedScale = false
+      forgetPlace()
       samples = []
       status = 'initializing'
       running = true
@@ -450,6 +485,7 @@ export function mountMeasure(host, options = {}) {
           reference = null
           look = null
           askedScale = false
+          forgetPlace()
           current = null
           samples = []
         },
@@ -470,8 +506,15 @@ export function mountMeasure(host, options = {}) {
   const actions = {
     start,
     add: addPoint,
-    undo: () => { if (look) { look = null; refresh() } else store.undo() },
-    clear: () => { look = null; store.clear() },
+    undo: () => {
+      if (look) look = null
+      else if (store.isEmpty) placed = null
+      else { store.undo(); return }
+      refresh()
+    },
+    clear: () => { look = placed = viewMode = null; store.clear() },
+    place: placeHere,
+    'view-mode': () => { viewMode = view3d.comparison.fit ? 'here' : 'fit' },
     smooth: () => {
       smooth = !smooth
       look = null

@@ -3,36 +3,36 @@
     "id": "cheetah", "name": "Cheetah", "kind": "length", "along": "width", "value": 2.02, "estimated": false,
     "note": "Nose to tail tip, middle of the adult range (1.78 to 2.26 m)",
     "sourceUrl": "https://www.nationalzoo.si.edu/animals/cheetah", "checkedOn": "2026-12-31",
-    "image": "cheetah.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "cheetah.svg", "model": "cheetah.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   },
   {
     "id": "stone-giant", "name": "Stone giant", "kind": "length", "along": "height", "value": 3, "estimated": true,
     "note": "Our own made-up character, so its height is made up too",
     "sourceUrl": null, "ownCharacter": true, "checkedOn": "2026-12-31",
-    "image": "stone-giant.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "stone-giant.svg", "model": "stone-giant.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   },
   {
     "id": "giraffe", "name": "Giraffe", "kind": "length", "along": "height", "value": 5.5, "estimated": false,
     "note": "Height of a very tall male",
     "sourceUrl": "https://animals.sandiegozoo.org/animals/giraffe", "checkedOn": "2026-12-31",
-    "image": "giraffe.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "giraffe.svg", "model": "giraffe.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   },
   {
     "id": "blue-whale", "name": "Blue whale", "kind": "length", "along": "width", "value": 29.9, "estimated": false,
     "note": "Longest scientifically confirmed",
     "sourceUrl": "https://en.wikipedia.org/wiki/Blue_whale", "checkedOn": "2026-12-31",
-    "image": "blue-whale.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "blue-whale.svg", "model": "blue-whale.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   },
   {
     "id": "brilliance-of-the-seas", "name": "Brilliance of the Seas", "kind": "length", "along": "width", "value": 293.2, "estimated": false,
-    "note": "Overall length from the shipbuilder. The picture is a simplified drawing",
+    "note": "Overall length from the shipbuilder. The model is simplified",
     "sourceUrl": "https://www.meyerwerft.de/en/press/press_detail/brilliance_of_the_seas_delivered.jsp", "checkedOn": "2026-12-31",
-    "image": "cruise-ship.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "cruise-ship.svg", "model": "cruise-ship.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   },
   {
     "id": "eiffel-tower", "name": "Eiffel Tower", "kind": "length", "along": "height", "value": 330, "estimated": false,
     "note": "Height to the top of the antenna",
     "sourceUrl": "https://en.wikipedia.org/wiki/Eiffel_Tower", "checkedOn": "2026-12-31",
-    "image": "eiffel-tower.svg", "imageLicence": "Original artwork made for SizeUp", "release": true
+    "image": "eiffel-tower.svg", "model": "eiffel-tower.glb", "imageLicence": "Original artwork made for SizeUp", "release": true
   }
 ]

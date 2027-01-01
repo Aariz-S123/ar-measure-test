@@ -118,7 +118,7 @@ export class MeasureScene {
     this.segments = new Map()
     this.dots = []
     this.live = null
-    this.comparison = new ComparisonView(this.group, config.comparisonImages)
+    this.comparison = new ComparisonView(this.group, config.comparisonFiles)
     this.dotGeometry = new SphereGeometry(1, 20, 14)
     this.dotMaterial = new MeshBasicMaterial(overlay())
 
@@ -143,6 +143,13 @@ export class MeasureScene {
       position: camera.position,
       quaternion: camera.quaternion,
       tan: [1 / camera.projectionMatrix.elements[0], 1 / zoom], // half the view, as tangents
+      width,
+      height,
+      // The point shown at a screen position, 1 unit in front of the camera.
+      at: (x, y) => new Vector3(
+        ((x / width) * 2 - 1 + camera.projectionMatrix.elements[8]) / camera.projectionMatrix.elements[0],
+        (1 - (y / height) * 2 + camera.projectionMatrix.elements[9]) / zoom, -1,
+      ).applyQuaternion(camera.quaternion).add(camera.position),
       metersPerPixel: (p) => (2 * Math.max(0.01, -p.clone().applyMatrix4(inverse).z)) / (zoom * height),
       project: (p) => {
         if (p.clone().applyMatrix4(inverse).z > -0.02) return null
@@ -153,10 +160,10 @@ export class MeasureScene {
   }
 
   // hit is the smoothed surface point under the reticle (or null).
-  update({ store, hit, view, showReticle, item }) {
+  update({ store, hit, view, showReticle, comparison }) {
     const vec = (p) => new Vector3().fromArray(p)
     const { units, scale } = store
-    this.comparison.update({ item, segment: store.segments.at(-1), store, view })
+    this.comparison.update({ ...comparison, segment: store.segments.at(-1), store, view })
     const alive = new Set()
     for (const s of store.segments) {
       alive.add(s.id)

@@ -19,8 +19,9 @@
 .wm .wm-chip:disabled { color: rgba(255, 255, 255, .4) }
 .wm-hint { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 78px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(320px, 84%); padding: 9px 16px !important; border-radius: 18px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); text-align: center; font-size: 15px }
 
-.wm .wm-smooth { position: absolute; bottom: calc(var(--bottom) + 182px); left: 50%; transform: translateX(-50%); height: 40px; font-size: 15px }
-.wm .wm-smooth[aria-pressed=true] { background: #fff; color: #1c1c1e }
+.wm-chips { position: absolute; bottom: calc(var(--bottom) + 182px); left: 50%; transform: translateX(-50%); width: max-content; display: flex; gap: 7px }
+.wm .wm-chips .wm-chip { min-height: 44px; height: 44px; padding: 0 12px; font-size: 14px; white-space: nowrap }
+.wm .wm-chips [aria-pressed=true] { background: #fff; color: #1c1c1e }
 .wm-compare { position: absolute; bottom: calc(var(--bottom) + 234px); left: 50%; transform: translateX(-50%); width: min(100% - 40px, 380px); display: flex; border-radius: 16px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px) }
 .wm .wm-compare button { min-width: 48px; min-height: 56px; font-size: 28px; line-height: 1 }
 .wm .wm-compare .wm-compare-main { flex: 1; min-width: 0; padding: 7px 0; font-size: 15px; line-height: 1.35 }
