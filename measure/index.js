@@ -88,7 +88,11 @@ export function mountMeasure(host, options = {}) {
   // Light for the 3D objects: a neutral room to reflect, and one soft lamp from above. Nothing else is lit.
   renderer.toneMapping = NeutralToneMapping
   const studio = new Studio(renderer, scene)
-  if (Object.keys(config.previewModels).length) studio.prepare('soft') // now, not in the middle of an AR frame
+  if (Object.keys(config.previewModels).length) {
+    studio.prepare('soft') // now, not in the middle of an AR frame
+    renderer.localClippingEnabled = true // hides the part of a floating ship that is under water
+    $('.wm-start h1').textContent = 'Measure: new ship preview'
+  }
   const view3d = new MeasureScene(scene, config)
 
   const store = new MeasureStore({
@@ -298,6 +302,7 @@ export function mountMeasure(host, options = {}) {
   function placeAt(hit, auto = false) {
     if (waiting) chosen = waiting
     waiting = null
+    if (auto) view3d.comparison.wasReady = false // work out its scale again for this spot
     const spot = placed = { id: `${Date.now()}`, position: [...hit.position], normal: [0, 1, 0], auto, after: store.segments.length }
     // An anchor ties it to the real world, so it follows when tracking corrects itself.
     pin?.(spot.position)?.then((a) => { spot.anchor = a }, () => {})
@@ -310,7 +315,7 @@ export function mountMeasure(host, options = {}) {
     const size = `${formatBig(item.value, store.units)} ${WORDS[item.measure]}`
     openSheet(`<h2>${escape(item.name)} is ${size}</h2>
       <p>${ground.indoors ? 'You seem to be indoors. At real size it will go through the walls or ceiling.' : 'At real size it will fill your view and go through anything in the way.'}
-        You will see one part at a time, so look up and swing your phone to see the rest.</p>
+        You will see one part at a time, so look up and swing your phone to see the rest.${view3d.comparison.floats ? ' It floats, with your floor as the water, so its underwater part is hidden.' : ''}</p>
       <p>A big open space works best. Watch where you walk.</p>
       <button class="wm-primary" data-do="place-anyway">Show real size</button>
       <button class="wm-quiet" data-do="close-sheet">Keep the scale model</button>`)

@@ -1,6 +1,6 @@
 // Stands one 3D object behind the newest measurement or at a chosen spot: at true size, or as an exact scale
 // model when it is too big to see whole.
-import { Box3, BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Vector3 } from 'three'
+import { Box3, BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Plane, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { boxSize, scaleFor } from '../core/catalogue.js'
 import { distanceTo, ease, fitRatio, fitWhole, isBig, needsWarning, standAlong, standBehind, Steady } from '../core/compare.js'
@@ -24,6 +24,7 @@ export class ComparisonView {
     this.label = new Pill({ fill: 'rgba(38,38,40,.72)', ink: '#fff' })
     this.label.sprite.renderOrder = 8
     this.steady = new Steady()
+    this.water = new Plane(new Vector3(0, 1, 0)) // nothing of a floating ship is drawn below this
     this.slip = { x: 0, y: 0 } // how far the label is pushed to stay on screen
     parent.add(this.holder, this.label.sprite)
     this.hide()
@@ -51,6 +52,8 @@ export class ComparisonView {
       entry.size = new Box3().setFromObject(body).getSize(new Vector3()).toArray()
       entry.size[2] = body.userData.width ?? entry.size[2] // without mirrors
       entry.look = body.userData.look
+      entry.waterline = body.userData.waterline || 0 // model metres above the keel
+      entry.solid = []
       scene.traverse((m) => {
         if (!m.isMesh) return
         m.frustumCulled = false
@@ -59,8 +62,9 @@ export class ComparisonView {
         m.renderOrder = clear ? 3 : shadow ? 2 : 1
         m.material.toneMapped = !shadow
         m.material.depthWrite = !shadow && !clear
-        if (shadow) entry.shadow = m.material
-        else for (const map of [m.material.map, m.material.normalMap, m.material.roughnessMap]) if (map) map.anisotropy = 4
+        if (shadow) entry.shadow = m
+        else entry.solid.push(m.material)
+        if (!shadow) for (const map of [m.material.map, m.material.normalMap, m.material.roughnessMap]) if (map) map.anisotropy = 4
       })
       entry.object = scene
       if (this.disposed || entry.dropped) this.free(entry)
@@ -83,6 +87,7 @@ export class ComparisonView {
     // A box of the real size stands in until the model is here.
     const soft = ready && model.look === 'soft'
     this.look = model.look
+    this.floats = !!model.waterline
     // 'soft' models are never stretched: only one scale for all three sides.
     const stretch = ready ? scaleFor(item, model.size, soft ? 1 : undefined) : boxSize(item)
     const full = ready ? model.size.map((v, i) => v * stretch[i]) : stretch // metres
@@ -104,7 +109,13 @@ export class ComparisonView {
         : standBehind({ a: start, b: placed ? null : end, eye, size: this.size, scale })
       // Turned behind a line, its near end must not reach over the line.
       if (long && this.ratio < 1 && !placed) spot.position = spot.position.map((v, i) => v + spot.back[i] * this.size[0] / 2 * Math.sin(TURN))
-      if (soft && model.shadow) model.shadow.opacity = this.ratio < 1 ? 1 : 0.5
+      // At real size a ship floats: the floor is the water, as if the viewer stood on the quay.
+      const afloat = ready && this.ratio === 1 && model.waterline > 0
+      this.sunk = afloat ? model.waterline * stretch[1] / scale : 0
+      if (soft) {
+        for (const m of model.solid) m.clippingPlanes = afloat ? [this.water] : null
+        if (model.shadow) model.shadow.visible = !afloat
+      }
       // Kept relative to the anchored point, so it follows when AR tracking corrects the point.
       this.offset = spot.position.map((v, i) => v - start[i])
       this.back = spot.back
@@ -135,7 +146,7 @@ export class ComparisonView {
     // full-size object uses the lowest ground found so far.
     const lowest = placed ? start[1] : Math.min(start[1], segment.b.position[1])
     const level = placed || (this.ratio < 1 && segment.a.normal[1] > 0.9) ? lowest : Math.min(lowest, ground.level ?? lowest)
-    const position = this.steady.update([start[0] + this.offset[0], level, start[2] + this.offset[2]], Math.min(0.1, (now - (this.last || now)) / 1000))
+    const position = this.steady.update([start[0] + this.offset[0], level - this.sunk, start[2] + this.offset[2]], Math.min(0.1, (now - (this.last || now)) / 1000))
     this.last = now
 
     const t = ease((now - this.moved) / MOVE_TIME), place = new Vector3().fromArray(position)
@@ -153,6 +164,7 @@ export class ComparisonView {
     const k = Math.min(1, DRAW_RANGE / reach)
     this.holder.position.copy(place).sub(view.position).multiplyScalar(k).add(view.position)
     this.holder.scale.setScalar(k * unit)
+    this.water.constant = -(eye[1] + (place.y + this.sunk - eye[1]) * k)
     this.holder.rotation.y = yaw
     this.holder.visible = true
 

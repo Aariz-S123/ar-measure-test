@@ -40,9 +40,7 @@
     } else {
       // Directly under body: Variant Launch hides everything else while AR is running.
       const catalogue = await (await fetch('./comparisons/catalogue.json')).json()
-      // ?ship=new tries the new cruise ship. Without it, everything looks as before.
-      const previewModels = new URLSearchParams(location.search).get('ship') === 'new' ? { 'cruise-ship.glb': 'cruise-ship-pilot.glb' } : {}
-      window.measure = mountMeasure(document.body, { catalogue, previewModels })
+      window.measure = mountMeasure(document.body, { catalogue })
     }
   </script>
 </body>

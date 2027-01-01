@@ -123,7 +123,7 @@ export function fitWhole(size, distance, tan, turn, fill = 0.82) {
 // from the viewer, as it would beside a real one. The viewer always stays outside it.
 //   at: the chosen spot, clear: metres kept between the viewer and its side, part: how far forward of its
 //   middle the part ahead is, as a share of its length
-export function standAlong({ at, eye, size, turn, scale = 1, clear = 24, part = 0.2 }) {
+export function standAlong({ at, eye, size, turn, scale = 1, clear = 2, part = 0.1 }) {
   const x = at[0] - eye[0], z = at[2] - eye[2], far = Math.hypot(x, z)
   const back = far > 1e-6 ? [x / far, 0, z / far] : [0, 0, -1], right = [-back[2], 0, back[0]]
   const ahead = Math.max(far, clear / scale / Math.cos(turn)), along = size[0] * part, half = size[2] / 2
