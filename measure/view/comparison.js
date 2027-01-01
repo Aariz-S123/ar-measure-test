@@ -1,7 +1,7 @@
 // Stands one 3D object, at true size, on the ground behind the newest measurement or at a chosen spot.
 import { Box3, Group, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { distanceTo, formatBig, isBig, standBehind } from '../core/compare.js'
+import { distanceTo, isBig, standBehind } from '../core/compare.js'
 import { Pill, PILL_HEIGHT } from './pill.js'
 
 const DRAW_RANGE = 45 // the 3D view stops at 100 m
@@ -49,8 +49,7 @@ export class ComparisonView {
   }
 
   // segment: the measured line. placed: a spot chosen by the user, which wins over the line.
-  // mode: 'here' = on this spot, 'fit' = far enough back to see it all, null = choose.
-  update({ item, segment, placed, store, view, ground, mode }) {
+  update({ item, segment, placed, store, view, ground }) {
     const home = placed || segment
     const model = item && home && this.load(item)
     this.loading = !!model && !model.object
@@ -59,13 +58,12 @@ export class ComparisonView {
     const start = placed ? placed.position : segment.a.position
     const size = model.size.map((v) => v / store.scale)
     const eye = view.position.toArray()
-    const key = [item.id, home.id, store.scale, mode].join()
+    const key = [item.id, home.id, store.scale].join()
     if (key !== this.key) {
       this.key = key
       this.since = performance.now()
-      this.fit = mode ? mode === 'fit' : isBig(size, store.scale) && ground.indoors
       const spot = standBehind({
-        a: start, b: placed ? null : segment.b.position, eye, size, tan: view.tan, scale: store.scale, fit: this.fit,
+        a: start, b: placed ? null : segment.b.position, eye, size, scale: store.scale,
       })
       // Kept relative to the anchored point, so it follows when AR tracking corrects the point.
       this.offset = spot.position.map((v, i) => v - start[i])
@@ -90,22 +88,21 @@ export class ComparisonView {
     this.holder.visible = true
 
     const range = distanceTo({ position, back: this.back, size, eye })
-    this.updateLabel(item, range * store.scale, place.setY(this.y + size[1]), store, view)
+    this.updateLabel(item, place.setY(this.y + size[1]), view)
     const up = Math.max(this.y + size[1] - eye[1], eye[1] - this.y)
     const cropped = size[0] > 2 * range * view.tan[0] || up > range * view.tan[1]
     const name = item.name.replace(/^(Cheetah|Stone|Giraffe|Blue)/, (w) => w.toLowerCase())
     this.hint = !cropped || performance.now() - this.since > HINT_TIME ? ''
       : isBig(size.map((v) => v / 2.5), store.scale) ? `Swing your phone to see the whole ${name}`
         : `Step back to see the whole ${name}`
-    this.canFit = Math.max(size[0], size[1]) * store.scale > 2.5
   }
 
   // Floats above the object, or at the edge of the screen when its top is out of view.
-  updateLabel(item, meters, top, store, view) {
+  updateLabel(item, top, view) {
     const sprite = this.label.sprite, at = view.project(top)
     sprite.visible = !!at && at.x > -0.3 * view.width && at.x < 1.3 * view.width
     if (!sprite.visible) return
-    this.label.setText(meters > 10 ? `${item.name}, ${formatBig(meters, store.units)} away` : item.name)
+    this.label.setText(item.name)
     const half = this.label.width / 2 + 8
     const x = Math.max(half, Math.min(view.width - half, at.x))
     const y = Math.max(168, Math.min(view.height - 330, at.y - 22))
@@ -115,7 +112,7 @@ export class ComparisonView {
   }
 
   hide() {
-    this.holder.visible = this.label.sprite.visible = this.canFit = this.fit = false
+    this.holder.visible = this.label.sprite.visible = false
     this.key = this.hint = ''
   }
 

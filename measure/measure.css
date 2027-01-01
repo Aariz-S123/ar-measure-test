@@ -27,6 +27,8 @@
 .wm .wm-compare .wm-compare-main { flex: 1; min-width: 0; padding: 7px 0; font-size: 15px; line-height: 1.35 }
 .wm-compare b, .wm-compare span { display: block }
 .wm-compare b { font-weight: 600 }
+.wm .wm-waiting .wm-compare-main span { color: #ffd60a }
+.wm .wm-quiet { min-height: 44px }
 .wm-compare span { color: #d8d8dc }
 .wm-items { list-style: none; display: grid; gap: 12px }
 .wm .wm-items button { width: 100%; min-height: 64px; padding: 8px 12px; border-radius: 12px; background: #2c2c2e; display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 12px; text-align: left }

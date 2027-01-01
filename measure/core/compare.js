@@ -24,11 +24,10 @@ export function compareText(item, meters) {
 
 // Where an object stands, in world units: behind the measured line, or at a chosen spot when
 // there is no b. Small things are parallel to the line; big ones keep their side to the viewer.
-//   eye: camera position, size: [width, height, depth], tan: [half width, half height] of the view
-//   fit: move it straight back until all of it is in view. Its size never changes.
+//   eye: camera position, size: [width, height, depth]
 export const isBig = (size, scale = 1) => Math.max(...size) * scale > 6
 
-export function standBehind({ a, b = null, eye, size, tan, scale = 1, fit = false, gap = 0.15 }) {
+export function standBehind({ a, b = null, eye, size, scale = 1, gap = 0.15 }) {
   const end = b || a
   const middle = a.map((v, i) => (v + end[i]) / 2)
   const flat = (x, z) => { const l = Math.hypot(x, z); return l > 1e-6 ? [x / l, 0, z / l] : null }
@@ -38,7 +37,7 @@ export function standBehind({ a, b = null, eye, size, tan, scale = 1, fit = fals
   let back = away
   const along = flat(end[0] - a[0], end[2] - a[2])
   const level = Math.hypot(end[0] - a[0], end[2] - a[2]) > 0.5 * Math.hypot(...a.map((v, i) => v - end[i]))
-  if (along && level && !big && !fit) {
+  if (along && level && !big) {
     // Parallel to the line, unless the line points away from the viewer.
     const side = [-along[2], 0, along[0]]
     const facing = side[0] * away[0] + side[2] * away[2]
@@ -47,10 +46,13 @@ export function standBehind({ a, b = null, eye, size, tan, scale = 1, fit = fals
   // How far its near side is from the viewer.
   let near = distance + gap / scale
   if (big) near = Math.max(near, size[1] * 0.35, Math.min(size[0] * 0.2, 8 / scale)) // close enough to tower over you, far enough to take in
-  if (fit) near = Math.max(near, size[0] / (2 * 0.85 * tan[0]), size[1] / (0.75 * tan[1]))
-  const push = b || big || fit ? near - distance + size[2] / 2 : 0
+  const push = b || big ? near - distance + size[2] / 2 : 0
   return { position: middle.map((v, i) => v + back[i] * push), back }
 }
+
+// Ask before showing these: they fill the view and pass through walls or the ceiling.
+export const needsWarning = (item, indoors) =>
+  item.value > 6 || (indoors && item.along === 'height' && item.value > 2.5)
 
 // Shortest level distance from the viewer to an object standing at position.
 export function distanceTo({ position, back, size, eye }) {
